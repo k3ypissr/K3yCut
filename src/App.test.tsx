@@ -165,10 +165,15 @@ describe("Editor shell (Step 2)", () => {
     expect(screen.getByText(/Audio files import with the rest of your media/)).toBeInTheDocument();
     expect(screen.getByText(/press Ctrl\+I/)).toBeInTheDocument();
 
-    // Step 10: the Effects tab is real now — with nothing selected it
-    // says so instead of promising a later step.
+    // Fix round 3: the Effects tab shows 12 default presets even
+    // with nothing selected (disabled until a clip is picked), with
+    // a hint instead of the old bare empty state.
     fireEvent.click(screen.getByRole("tab", { name: "Effects tab" }));
-    expect(screen.getByText(/Select a clip on the timeline to see its effects/)).toBeInTheDocument();
+    expect(screen.getByText(/Pick a clip on the timeline, then tap an effect to apply it/)).toBeInTheDocument();
+    expect(screen.getByText("Vivid")).toBeInTheDocument();
+    expect(screen.getByText("Black & White")).toBeInTheDocument();
+    expect(screen.getByText("Vignette")).toBeInTheDocument();
+    expect(screen.getByTestId("effect-preset-bw")).toBeDisabled();
 
     // Step 10: the Text tab offers to add a title clip.
     fireEvent.click(screen.getByRole("tab", { name: "Text tab" }));
