@@ -16,8 +16,11 @@ interface PanelHeaderProps {
 }
 
 /**
- * Panel header: title, optional extra controls, collapse and maximise
- * buttons. Double-clicking the header toggles maximise (spec §3).
+ * Panel header: a slim button-only strip (no title text — the labels
+ * were removed at the user's request; they took too much space).
+ * `title` is kept only for the buttons' accessible names. The
+ * collapse / maximise buttons and any extra children stay;
+ * double-clicking the header toggles maximise (spec §3).
  */
 export default function PanelHeader({
   panel,
@@ -31,13 +34,10 @@ export default function PanelHeader({
   const CollapseIcon = panel === "inspector" ? ChevronsRight : ChevronsLeft;
   return (
     <div
-      className="flex h-9 shrink-0 select-none items-center gap-1 border-b border-hairline bg-raised px-2"
+      className="flex h-8 shrink-0 select-none items-center gap-1 border-b border-hairline bg-raised px-2"
       onDoubleClick={onToggleMaximize}
       title="Double-click to maximise / restore"
     >
-      <span className="truncate text-xs font-semibold uppercase tracking-wide text-ink-secondary">
-        {title}
-      </span>
       <span className="flex-1" />
       {children}
       {onToggleCollapse !== undefined && (

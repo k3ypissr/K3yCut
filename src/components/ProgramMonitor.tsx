@@ -310,12 +310,6 @@ export default function ProgramMonitor({
 
   const rateLabel =
     rate === 0 ? "" : rate > 0 ? `${rate}×` : `−${Math.abs(rate)}×`;
-  const clockLabel =
-    stats.clockKind === "audio"
-      ? "Audio clock"
-      : stats.clockKind === "performance"
-        ? "Performance clock (audio unavailable)"
-        : "Stopped";
 
   return (
     <div
@@ -350,8 +344,22 @@ export default function ProgramMonitor({
         />
       </div>
 
-      <div className="shrink-0 border-t border-hairline px-2 py-2">
-        <div className="flex items-center justify-center gap-1">
+      {/* Fix round 2 — ONE single slim control row under the
+          preview. The old layout had two control rows plus a
+          playback-stats text line plus an audio-status line; the
+          stats line ("Dropped: … Drift: …") is deleted outright
+          (run stats live in the diagnostics log) and everything
+          that stays — transport, In/Out/loop, timecode, Fit /
+          quality / fill dropdowns, fullscreen — sits on this one
+          h-9 row with no wrapping, so the preview gets the freed
+          vertical space. The audio status survives only as the
+          timecode's tooltip + screen-reader text (it explains why
+          there is no sound); it takes no visible space. */}
+      <div
+        className="flex h-9 shrink-0 flex-nowrap items-center justify-center gap-1 overflow-hidden border-t border-hairline px-2"
+        title="Transport — playback run stats (dropped frames, drift) are in the diagnostics log"
+      >
+        <div className="flex shrink-0 items-center gap-0.5">
           <button
             type="button"
             aria-label="Go to start"
@@ -360,7 +368,7 @@ export default function ProgramMonitor({
               usePlaybackStore.getState().setPlaying(false);
               usePlaybackStore.getState().seekTo(0);
             }}
-            className="rounded-control p-1.5 text-ink-secondary transition-colors duration-ui ease-out hover:bg-raised hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
+            className="rounded-control p-1 text-ink-secondary transition-colors duration-ui ease-out hover:bg-raised hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
           >
             <ChevronsLeft className="h-4 w-4" aria-hidden="true" />
           </button>
@@ -369,7 +377,7 @@ export default function ProgramMonitor({
             aria-label="Previous frame"
             title="Previous frame (←)"
             onClick={() => stepFrame(-1)}
-            className="rounded-control p-1.5 text-ink-secondary transition-colors duration-ui ease-out hover:bg-raised hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
+            className="rounded-control p-1 text-ink-secondary transition-colors duration-ui ease-out hover:bg-raised hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
           >
             <ChevronLeft className="h-4 w-4" aria-hidden="true" />
           </button>
@@ -379,7 +387,7 @@ export default function ProgramMonitor({
             aria-pressed={playing}
             title={playing ? "Pause (Space / K)" : "Play (Space)"}
             onClick={() => usePlaybackStore.getState().togglePlay()}
-            className="rounded-control bg-accent/15 p-2 text-accent transition-colors duration-ui ease-out hover:bg-accent/25 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
+            className="rounded-control bg-accent/15 p-1.5 text-accent transition-colors duration-ui ease-out hover:bg-accent/25 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
           >
             {playing ? (
               <Pause className="h-4 w-4" aria-hidden="true" />
@@ -392,7 +400,7 @@ export default function ProgramMonitor({
             aria-label="Next frame"
             title="Next frame (→)"
             onClick={() => stepFrame(1)}
-            className="rounded-control p-1.5 text-ink-secondary transition-colors duration-ui ease-out hover:bg-raised hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
+            className="rounded-control p-1 text-ink-secondary transition-colors duration-ui ease-out hover:bg-raised hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
           >
             <ChevronRight className="h-4 w-4" aria-hidden="true" />
           </button>
@@ -404,20 +412,22 @@ export default function ProgramMonitor({
               usePlaybackStore.getState().setPlaying(false);
               usePlaybackStore.getState().seekTo(durationUs);
             }}
-            className="rounded-control p-1.5 text-ink-secondary transition-colors duration-ui ease-out hover:bg-raised hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
+            className="rounded-control p-1 text-ink-secondary transition-colors duration-ui ease-out hover:bg-raised hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
           >
             <ChevronsRight className="h-4 w-4" aria-hidden="true" />
           </button>
+        </div>
 
-          <span className="mx-1 h-5 w-px bg-hairline" aria-hidden="true" />
+        <span className="mx-0.5 h-5 w-px shrink-0 bg-hairline" aria-hidden="true" />
 
+        <div className="flex shrink-0 items-center gap-0.5">
           <button
             type="button"
             aria-label="Set in point"
             aria-pressed={inUs !== null}
             title="Set in point (I)"
             onClick={setInPoint}
-            className={`rounded-control px-2 py-1 text-xs font-medium transition-colors duration-ui ease-out focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent ${
+            className={`rounded-control px-1.5 py-0.5 text-[11px] font-medium transition-colors duration-ui ease-out focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent ${
               inUs !== null ? "bg-accent/15 text-accent" : "text-ink-secondary hover:bg-raised hover:text-ink"
             }`}
           >
@@ -429,7 +439,7 @@ export default function ProgramMonitor({
             aria-pressed={outUs !== null}
             title="Set out point (O)"
             onClick={setOutPoint}
-            className={`rounded-control px-2 py-1 text-xs font-medium transition-colors duration-ui ease-out focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent ${
+            className={`rounded-control px-1.5 py-0.5 text-[11px] font-medium transition-colors duration-ui ease-out focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent ${
               outUs !== null ? "bg-accent/15 text-accent" : "text-ink-secondary hover:bg-raised hover:text-ink"
             }`}
           >
@@ -441,7 +451,7 @@ export default function ProgramMonitor({
             aria-pressed={loop}
             title="Loop the in/out range (or the whole project)"
             onClick={() => usePlaybackStore.getState().toggleLoop()}
-            className={`rounded-control p-1.5 transition-colors duration-ui ease-out focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent ${
+            className={`rounded-control p-1 transition-colors duration-ui ease-out focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent ${
               loop ? "bg-accent/15 text-accent" : "text-ink-secondary hover:bg-raised hover:text-ink"
             }`}
           >
@@ -453,131 +463,99 @@ export default function ProgramMonitor({
               aria-label="Clear in/out points"
               title="Clear in/out points"
               onClick={() => usePlaybackStore.getState().clearInOut()}
-              className="rounded-control px-1.5 py-1 text-xs text-ink-secondary transition-colors duration-ui ease-out hover:bg-raised hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
+              className="rounded-control px-1 py-0.5 text-[11px] text-ink-secondary transition-colors duration-ui ease-out hover:bg-raised hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
             >
               Clear
             </button>
           )}
         </div>
 
-        <div className="mt-2 flex flex-wrap items-center justify-center gap-2">
-          <span
-            className="rounded-control bg-raised px-2 py-1 font-mono text-xs tracking-wider text-ink"
-            aria-label="Timecode"
-            title="Playhead timecode"
-          >
-            {formatTimecode(playheadUs, fps)}
-          </span>
-          {playing && rateLabel !== "" && (
-            <span
-              className="rounded-control bg-accent/15 px-1.5 py-1 font-mono text-[11px] text-accent"
-              title="Shuttle rate"
-            >
-              {rateLabel}
-            </span>
-          )}
-          <label className="sr-only" htmlFor="monitor-fit">
-            Zoom fit
-          </label>
-          <select
-            id="monitor-fit"
-            value={fit}
-            onChange={(event) => setFit(event.target.value)}
-            title="Fit — visual only in Step 2"
-            className="h-7 rounded-control border border-hairline bg-raised px-1.5 text-xs text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
-          >
-            {["Fit", "50%", "100%", "200%"].map((value) => (
-              <option key={value} value={value}>
-                {value}
-              </option>
-            ))}
-          </select>
-          <label className="sr-only" htmlFor="monitor-quality">
-            Playback quality
-          </label>
-          <select
-            id="monitor-quality"
-            value={quality}
-            onChange={(event) => setQuality(event.target.value)}
-            title="Playback quality — offscreen render resolution (Full 960px long edge)"
-            className="h-7 rounded-control border border-hairline bg-raised px-1.5 text-xs text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
-          >
-            {["Full", "1/2", "1/4"].map((value) => (
-              <option key={value} value={value}>
-                {value}
-              </option>
-            ))}
-          </select>
-          <label className="sr-only" htmlFor="monitor-fill">
-            Aspect fill
-          </label>
-          <select
-            id="monitor-fill"
-            value={fillMode}
-            onChange={(event) =>
-              usePlaybackStore.getState().setFillMode(event.target.value as FillMode)
-            }
-            title="Fill for the letterbox bands when the aspect differs from 16:9 — blurred frame or solid colour"
-            className="h-7 rounded-control border border-hairline bg-raised px-1.5 text-xs text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
-          >
-            <option value="blur">Blur fill</option>
-            <option value="color">Colour fill</option>
-          </select>
-          <button
-            type="button"
-            aria-label={isFullscreen ? "Exit fullscreen" : "Fullscreen"}
-            aria-pressed={isFullscreen}
-            title={
-              isFullscreen
-                ? "Exit fullscreen (Esc)"
-                : "Fullscreen — make the Program monitor fill the screen"
-            }
-            onClick={toggleFullscreen}
-            className="rounded-control p-1.5 text-ink-secondary transition-colors duration-ui ease-out hover:bg-raised hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
-          >
-            {isFullscreen ? (
-              <Minimize2 className="h-4 w-4" aria-hidden="true" />
-            ) : (
-              <Maximize2 className="h-4 w-4" aria-hidden="true" />
-            )}
-          </button>
-        </div>
+        <span className="mx-0.5 h-5 w-px shrink-0 bg-hairline" aria-hidden="true" />
 
-        <div
-          className="mt-2 flex flex-wrap items-center justify-center gap-x-3 gap-y-0.5 font-mono text-[11px] text-ink-disabled"
-          data-testid="playback-stats"
-          title="Playback run stats — dropped frames, video sync drift vs the audio master clock, and which clock is driving the playhead"
+        <span
+          className="shrink-0 rounded-control bg-raised px-1.5 py-0.5 font-mono text-[11px] tracking-wider text-ink"
+          aria-label="Timecode"
+          title={audioStatus ?? "Playhead timecode"}
         >
-          <span>
-            Dropped: {stats.droppedFrames}
-          </span>
-          {stats.staleFrames > 0 && (
-            <span title="Frames presented while a video source was still seeking">
-              Stale: {stats.staleFrames}
-            </span>
-          )}
-          <span>
-            Presented: {stats.framesPresented}
-          </span>
-          <span>
-            Drift: {stats.lastVideoDriftMs.toFixed(1)} ms (max {stats.maxVideoDriftMs.toFixed(1)} ms)
-          </span>
-          <span>{clockLabel}</span>
-          {stats.audioSkipped.length > 0 && (
-            <span title={`Audio decode failed for: ${stats.audioSkipped.join(", ")}`}>
-              Audio skipped: {stats.audioSkipped.length}
-            </span>
-          )}
-        </div>
-
-        {audioStatus !== null && (
-          <div
-            data-testid="audio-status"
-            className="mt-1 text-center text-[11px] text-ink-secondary"
-            title="Playback audio status — what is (or is not) making sound right now"
+          {formatTimecode(playheadUs, fps)}
+        </span>
+        {playing && rateLabel !== "" && (
+          <span
+            className="shrink-0 rounded-control bg-accent/15 px-1 py-0.5 font-mono text-[11px] text-accent"
+            title="Shuttle rate"
           >
+            {rateLabel}
+          </span>
+        )}
+        <label className="sr-only" htmlFor="monitor-fit">
+          Zoom fit
+        </label>
+        <select
+          id="monitor-fit"
+          value={fit}
+          onChange={(event) => setFit(event.target.value)}
+          title="Fit — visual only in Step 2"
+          className="h-6 shrink-0 rounded-control border border-hairline bg-raised px-1 text-[11px] text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
+        >
+          {["Fit", "50%", "100%", "200%"].map((value) => (
+            <option key={value} value={value}>
+              {value}
+            </option>
+          ))}
+        </select>
+        <label className="sr-only" htmlFor="monitor-quality">
+          Playback quality
+        </label>
+        <select
+          id="monitor-quality"
+          value={quality}
+          onChange={(event) => setQuality(event.target.value)}
+          title="Playback quality — offscreen render resolution (Full 960px long edge)"
+          className="h-6 shrink-0 rounded-control border border-hairline bg-raised px-1 text-[11px] text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
+        >
+          {["Full", "1/2", "1/4"].map((value) => (
+            <option key={value} value={value}>
+              {value}
+            </option>
+          ))}
+        </select>
+        <label className="sr-only" htmlFor="monitor-fill">
+          Aspect fill
+        </label>
+        <select
+          id="monitor-fill"
+          value={fillMode}
+          onChange={(event) =>
+            usePlaybackStore.getState().setFillMode(event.target.value as FillMode)
+          }
+          title="Fill for the letterbox bands when the aspect differs from 16:9 — blurred frame or solid colour"
+          className="h-6 shrink-0 rounded-control border border-hairline bg-raised px-1 text-[11px] text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
+        >
+          <option value="blur">Blur fill</option>
+          <option value="color">Colour fill</option>
+        </select>
+        <button
+          type="button"
+          aria-label={isFullscreen ? "Exit fullscreen" : "Fullscreen"}
+          aria-pressed={isFullscreen}
+          title={
+            isFullscreen
+              ? "Exit fullscreen (Esc)"
+              : "Fullscreen — make the Program monitor fill the screen"
+          }
+          onClick={toggleFullscreen}
+          className="shrink-0 rounded-control p-1 text-ink-secondary transition-colors duration-ui ease-out hover:bg-raised hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
+        >
+          {isFullscreen ? (
+            <Minimize2 className="h-4 w-4" aria-hidden="true" />
+          ) : (
+            <Maximize2 className="h-4 w-4" aria-hidden="true" />
+          )}
+        </button>
+        {audioStatus !== null && (
+          <span data-testid="audio-status" className="sr-only" role="status">
             {audioStatus}
-          </div>
+          </span>
         )}
       </div>
     </div>

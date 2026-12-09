@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { DragEvent, ReactElement } from "react";
 import {
   AudioLines,
@@ -83,6 +83,19 @@ const TAB_ICONS: Record<ProjectTab, typeof Folder> = {
   Transitions: SlidersHorizontal,
   "Filters/LUTs": Image,
 };
+
+/** Hover-wheel handler for the Project tab row (fix round 2): a
+ * vertical wheel delta scrolls the row horizontally. Native
+ * horizontal wheel / trackpad deltas pass through untouched. Module
+ * scope so the callback ref can add/remove the exact same listener
+ * across remounts. */
+function onTabRowWheel(event: WheelEvent): void {
+  const el = event.currentTarget as HTMLDivElement;
+  if (event.deltaX !== 0 || event.deltaY === 0) return;
+  if (el.scrollWidth <= el.clientWidth) return;
+  event.preventDefault();
+  el.scrollLeft += event.deltaY;
+}
 
 /** Honest empty states for tabs whose content arrives in a later step. */
 const EMPTY_STATES: Record<"Audio" | "Stickers", { step: number; message: string }> = {
@@ -652,6 +665,37 @@ export default function ProjectPanel({
   const [view, setView] = useState<"grid" | "list">("grid");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [dragOver, setDragOver] = useState(false);
+  const tabRowRef = useRef<HTMLDivElement | null>(null);
+  const tabButtonRefs = useRef(new Map<ProjectTab, HTMLButtonElement>());
+
+  // Hover-wheel tab scrolling (fix round 2): the tab strip overflows
+  // at narrow widths and shows NO scrollbar, so a cut-off tab (e.g.
+  // Effects) is reached by scrolling the mouse wheel while the
+  // pointer hovers the row — a vertical wheel delta scrolls the row
+  // left/right. Native horizontal wheel / trackpad deltas are left
+  // alone (the browser scrolls the row itself). The listener is
+  // attached by a callback ref (not a mount-only effect) so it
+  // survives the row being remounted when the panel collapses and
+  // expands again, and non-passive so the vertical delta can be
+  // preventDefaulted.
+  const attachTabWheel = useCallback((el: HTMLDivElement | null) => {
+    const prev = tabRowRef.current;
+    if (prev !== null) prev.removeEventListener("wheel", onTabRowWheel);
+    tabRowRef.current = el;
+    if (el !== null) el.addEventListener("wheel", onTabRowWheel, { passive: false });
+  }, []);
+
+  // The active tab always scrolls into view (nearest edge) when it
+  // changes — e.g. a workspace switch to the Effects tab brings it
+  // into the visible strip without the user hunting for it. The
+  // typeof guard is for non-browser runtimes (jsdom has no
+  // scrollIntoView); real browsers always have it.
+  useEffect(() => {
+    const el = tabButtonRefs.current.get(activeTab);
+    if (el !== undefined && typeof el.scrollIntoView === "function") {
+      el.scrollIntoView({ behavior: "auto", inline: "nearest", block: "nearest" });
+    }
+  }, [activeTab]);
 
   // Step 7: re-render when thumbnails/peaks/proxies arrive in the
   // media cache, so thumbs appear progressively as they generate.
@@ -773,6 +817,8 @@ export default function ProjectPanel({
       />
 
       <div
+        ref={attachTabWheel}
+        data-testid="project-tab-row"
         className="flex shrink-0 gap-0.5 overflow-x-auto border-b border-hairline px-1 py-1"
         role="tablist"
         aria-label="Project panel tabs"
@@ -787,7 +833,11 @@ export default function ProjectPanel({
               role="tab"
               aria-selected={active}
               aria-label={`${tab} tab`}
-              title={`${tab} tab`}
+              title={`${tab} tab — scroll the tab row with the mouse wheel when it overflows`}
+              ref={(el) => {
+                if (el === null) tabButtonRefs.current.delete(tab);
+                else tabButtonRefs.current.set(tab, el);
+              }}
               onClick={() => onTabChange(tab)}
               className={`flex shrink-0 items-center gap-1 rounded-control px-2 py-1 text-xs font-medium whitespace-nowrap transition-colors duration-ui ease-out focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent ${
                 active ? "bg-accent/15 text-accent" : "text-ink-secondary hover:bg-raised hover:text-ink"

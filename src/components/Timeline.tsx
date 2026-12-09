@@ -61,6 +61,8 @@ import {
   formatTimecode,
   framesToUs,
   pxPerSecond,
+  pxPerUs,
+  pxToUs,
   usToFrames,
 } from "../timeline/time";
 import TimelineCanvas from "./TimelineCanvas";
@@ -250,8 +252,88 @@ export default function Timeline({
   const [scrollY, setScrollY] = useState(0);
   const [fps, setFps] = useState<number | null>(null);
   const canvasWrapRef = useRef<HTMLDivElement>(null);
-
+  // Fix round 2 — custom thin horizontal scrollbar for the timeline
+  // ONLY (a deliberate exception to the hidden-scrollbar rule).
+  // A native scrollbar was tried first, but its thumb cannot be
+  // drag-tested in headless Chromium (Playwright mouse drags never
+  // engage a native thumb there — verified on a plain test page),
+  // so the bar is a pointer-driven thumb on a 6px track instead:
+  // dragging it, clicking the track, arrow keys, and the canvas
+  // wheel all drive the same virtual `scrollUs`, so the
+  // playhead/ruler stay in sync. The thumb's size and position are
+  // derived from scrollUs, so it can never drift from the canvas.
+  const trackRef = useRef<HTMLDivElement | null>(null);
+  const [trackWidth, setTrackWidth] = useState(0);
   const durationUs = timelineDurationUs(clips);
+  const contentWidthPx = Math.max(1, Math.ceil(durationUs * pxPerUs(zoomPct)));
+  const viewDurationUs = trackWidth > 0 ? pxToUs(trackWidth, zoomPct) : 0;
+  const maxScrollUs = Math.max(0, durationUs - viewDurationUs);
+  const thumbWidthPx =
+    trackWidth === 0 || contentWidthPx <= trackWidth
+      ? trackWidth
+      : Math.max(24, Math.floor((trackWidth * trackWidth) / contentWidthPx));
+  const thumbLeftPx =
+    maxScrollUs <= 0 || trackWidth === 0
+      ? 0
+      : (Math.min(scrollUs, maxScrollUs) / maxScrollUs) * (trackWidth - thumbWidthPx);
+  useEffect(() => {
+    const el = trackRef.current;
+    if (el === null || typeof ResizeObserver === "undefined") return;
+    const update = () => setTrackWidth(el.clientWidth);
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+  // Thumb drag (pointer capture keeps the moves coming to the thumb
+  // even when the pointer leaves it). The drag maps pointer travel
+  // across the free track to scrollUs, from the scroll position
+  // captured at pointer-down, so re-renders mid-drag cannot fight it.
+  const thumbDragRef = useRef<{ startX: number; startScrollUs: number } | null>(null);
+  const onThumbPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (maxScrollUs <= 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    thumbDragRef.current = { startX: event.clientX, startScrollUs: scrollUs };
+  };
+  const onThumbPointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
+    const drag = thumbDragRef.current;
+    if (drag === null || maxScrollUs <= 0 || trackWidth - thumbWidthPx <= 0) return;
+    const dx = event.clientX - drag.startX;
+    const next =
+      drag.startScrollUs + (dx / (trackWidth - thumbWidthPx)) * maxScrollUs;
+    setScrollUs(Math.min(maxScrollUs, Math.max(0, Math.round(next))));
+  };
+  const onThumbPointerUp = () => {
+    thumbDragRef.current = null;
+  };
+  const onTrackPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (maxScrollUs <= 0 || trackWidth - thumbWidthPx <= 0) return;
+    const rect = event.currentTarget.getBoundingClientRect();
+    const ratio =
+      (event.clientX - rect.left - thumbWidthPx / 2) / (trackWidth - thumbWidthPx);
+    setScrollUs(
+      Math.min(maxScrollUs, Math.max(0, Math.round(ratio * maxScrollUs))),
+    );
+  };
+  const onThumbKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (maxScrollUs <= 0) return;
+    const stepUs = 1_000_000;
+    if (event.key === "ArrowRight") {
+      event.preventDefault();
+      setScrollUs(Math.min(maxScrollUs, scrollUs + stepUs));
+    } else if (event.key === "ArrowLeft") {
+      event.preventDefault();
+      setScrollUs(Math.max(0, scrollUs - stepUs));
+    } else if (event.key === "Home") {
+      event.preventDefault();
+      setScrollUs(0);
+    } else if (event.key === "End") {
+      event.preventDefault();
+      setScrollUs(maxScrollUs);
+    }
+  };
 
   const handleFpsChange = useCallback(
     (next: number) => {
@@ -834,8 +916,9 @@ export default function Timeline({
           </div>
         </div>
 
-        <div ref={canvasWrapRef} className="relative min-w-0 flex-1">
-          <TimelineCanvas
+        <div className="flex min-w-0 flex-1 flex-col">
+          <div ref={canvasWrapRef} className="relative min-h-0 min-w-0 flex-1">
+            <TimelineCanvas
             clips={clips}
             tracks={timelineTracks}
             playheadUs={playheadUs}
@@ -964,6 +1047,45 @@ export default function Timeline({
               </button>
             </div>
           )}
+          </div>
+
+          {/* Fix round 2 — thin visible horizontal scrollbar for the
+              timeline ONLY (a deliberate exception to the hidden-
+              scrollbar rule: every other panel stays bar-free). A
+              custom pointer-driven thumb on a 6px track (see the
+              drag handlers above) — a native scrollbar was tried
+              first, but its thumb cannot be drag-tested in headless
+              Chromium, so this custom bar replaces it. The thumb's
+              size/position derive from scrollUs, so it can never
+              drift from the canvas. Vertical track scrolling stays
+              scrollbar-free, as before. */}
+          <div
+            ref={trackRef}
+            data-testid="timeline-scrollbar"
+            aria-label="Timeline horizontal scroll"
+            title="Scroll the timeline left / right — drag the thin bar, click the track, or use the mouse wheel over the timeline"
+            className="relative h-[6px] shrink-0 cursor-pointer"
+            onPointerDown={onTrackPointerDown}
+          >
+            <div
+              data-testid="timeline-scrollbar-thumb"
+              role="slider"
+              tabIndex={0}
+              aria-label="Timeline scroll position"
+              aria-valuemin={0}
+              aria-valuemax={maxScrollUs}
+              aria-valuenow={Math.min(scrollUs, maxScrollUs)}
+              aria-valuetext={formatTimecode(Math.min(scrollUs, maxScrollUs))}
+              title="Drag to scroll the timeline"
+              className="absolute top-0 h-[6px] cursor-grab rounded-full bg-[rgb(var(--color-scrollbar-thumb))] hover:bg-accent active:cursor-grabbing"
+              style={{ width: thumbWidthPx, left: thumbLeftPx }}
+              onPointerDown={onThumbPointerDown}
+              onPointerMove={onThumbPointerMove}
+              onPointerUp={onThumbPointerUp}
+              onPointerCancel={onThumbPointerUp}
+              onKeyDown={onThumbKeyDown}
+            />
+          </div>
         </div>
 
         {showMeters && (
