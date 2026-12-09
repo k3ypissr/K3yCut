@@ -34,6 +34,7 @@ import type { BlendMode } from "../project/types";
 import {
   BG_REMOVE_SHADER_ID,
   LUT_SHADER_ID,
+  VIGNETTE_SHADER_ID,
   adjustmentFilterString,
   adjustmentFromEffects,
 } from "../creative/effects";
@@ -298,6 +299,8 @@ function drawLayer(
       0,
     );
   }
+  // Fix round 3: vignette sits on top of the layer's own pixels.
+  applyVignette(ctx, layer, width, height);
   ctx.restore();
 }
 
@@ -366,6 +369,16 @@ export function drawCompositedFrame(
   if (plan.flashAlpha > 0) {
     offCtx.save();
     offCtx.fillStyle = `rgba(255,255,255,${plan.flashAlpha})`;
+    offCtx.fillRect(0, 0, ow, oh);
+    offCtx.restore();
+  }
+
+  // Fix round 3: Fade to Black — a black overlay over the composited
+  // frame, full black at the transition midpoint.
+  const dipAlpha = plan.dipAlpha ?? 0;
+  if (dipAlpha > 0) {
+    offCtx.save();
+    offCtx.fillStyle = `rgba(0,0,0,${dipAlpha})`;
     offCtx.fillRect(0, 0, ow, oh);
     offCtx.restore();
   }
@@ -487,6 +500,8 @@ function drawMockLayer(
       fps: options.projectFps,
     });
   }
+  // Fix round 3: vignette sits on top of the mock frame too.
+  applyVignette(ctx, layer, width, height);
   ctx.restore();
 }
 
@@ -575,7 +590,11 @@ function drawTextLayer(
  * rect; Slide translates the incoming layer in from the right;
  * Zoom Blur scales the incoming layer up and blurs it, settling
  * to 1:1 sharp. Flash is a full-frame overlay (plan.flashAlpha),
- * not a per-layer effect.
+ * Fade to Black a black one (plan.dipAlpha), not per-layer effects.
+ * Fix round 3: Push moves both layers (outgoing slides out left,
+ * incoming slides in from the right); Cross Zoom scales the
+ * incoming layer down to 1:1 while crossfading; Iris clips the
+ * incoming layer to a growing circle.
  */
 function applyTransition(
   ctx: CanvasRenderingContext2D,
@@ -608,9 +627,74 @@ function applyTransition(
         ctx.scale(scale, scale);
       }
       break;
+    case "push":
+      if (tr.role === "incoming") {
+        ctx.translate((1 - p) * width, 0);
+      } else {
+        ctx.translate(-p * width, 0);
+      }
+      break;
+    case "cross-zoom":
+      if (tr.role === "incoming") {
+        ctx.globalAlpha *= p;
+        const scale = 1 + 0.25 * (1 - p);
+        ctx.scale(scale, scale);
+      }
+      break;
+    case "iris":
+      if (tr.role === "incoming") {
+        const radius = Math.max(0, p) * Math.max(width, height) * 0.75;
+        ctx.beginPath();
+        ctx.arc(0, 0, radius, 0, Math.PI * 2);
+        ctx.clip();
+      }
+      break;
     default:
       break;
   }
+}
+
+/**
+ * Fix round 3: vignette overlay for a layer — a radial gradient,
+ * transparent in the middle and dark at the corners, drawn over
+ * the layer's own rect (inside its transform, so it tracks scale /
+ * rotation). The layer filter is reset first so the gradient
+ * itself is not blurred or colour-shifted by the clip's own
+ * adjustments.
+ */
+function applyVignette(
+  ctx: CanvasRenderingContext2D,
+  layer: FrameLayer,
+  width: number,
+  height: number,
+): void {
+  const effect = layer.effects.find((e) => e.shaderId === VIGNETTE_SHADER_ID);
+  if (effect === undefined) return;
+  const strength = effect.params.strength;
+  if (typeof strength !== "number" || strength <= 0) return;
+  const alpha = (Math.min(100, strength) / 100) * 0.75;
+  const radius = Math.max(width, height) * 0.75;
+  const gradient = ctx.createRadialGradient(
+    0,
+    0,
+    Math.min(width, height) * 0.35,
+    0,
+    0,
+    radius,
+  );
+  gradient.addColorStop(0, "rgba(0,0,0,0)");
+  gradient.addColorStop(1, `rgba(0,0,0,${alpha.toFixed(3)})`);
+  try {
+    ctx.filter = "";
+  } catch {
+    // Older canvas implementations ignore filter; the gradient is
+    // still drawn, just possibly filtered — harmless.
+  }
+  ctx.save();
+  ctx.globalCompositeOperation = "source-over";
+  ctx.fillStyle = gradient;
+  ctx.fillRect(-width / 2, -height / 2, width, height);
+  ctx.restore();
 }
 
 /**

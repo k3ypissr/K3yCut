@@ -339,4 +339,80 @@ describe("evaluateFrame (Step 10: keyframes, text, transitions)", () => {
     expect(evaluateFrame(project, 16_800_000).flashAlpha).toBeCloseTo(0.85, 6);
     expect(evaluateFrame(project, 15_000_000).flashAlpha).toBe(0);
   });
+
+  it("reports dipAlpha for an active Fade to Black transition (fix round 3)", () => {
+    const project = buildSeedProject();
+    project.transitions = [
+      {
+        id: "tr-1",
+        leftClipId: "clip-v1-1",
+        rightClipId: "clip-v1-2",
+        durationUs: 2_000_000,
+        shaderId: "fade-black",
+        params: {},
+      },
+    ];
+    // Interview A ends at 16.8 s; the 2 s window is 15.8–17.8 s.
+    expect(evaluateFrame(project, 16_800_000).dipAlpha).toBeCloseTo(1, 6);
+    expect(evaluateFrame(project, 15_800_000).dipAlpha).toBe(0);
+    expect(evaluateFrame(project, 17_800_000).dipAlpha).toBe(0);
+    expect(evaluateFrame(project, 15_000_000).dipAlpha).toBe(0);
+  });
+
+  it("resolves the new transition types on both layers (fix round 3)", () => {
+    for (const shaderId of ["push", "cross-zoom", "iris"]) {
+      const project = buildSeedProject();
+      project.transitions = [
+        {
+          id: "tr-1",
+          leftClipId: "clip-v1-1",
+          rightClipId: "clip-v1-2",
+          durationUs: 2_000_000,
+          shaderId,
+          params: {},
+        },
+      ];
+      const mid = evaluateFrame(project, 16_800_000);
+      expect(mid.layers.find((l) => l.clipId === "clip-v1-1")?.transition).toEqual({
+        typeId: shaderId,
+        progress: 0.5,
+        role: "outgoing",
+      });
+      expect(mid.layers.find((l) => l.clipId === "clip-v1-2")?.transition).toEqual({
+        typeId: shaderId,
+        progress: 0.5,
+        role: "incoming",
+      });
+    }
+  });
+
+  it("resolves a 1 s Push at the B-roll -> Drone boundary (fix round 3)", () => {
+    // The UI's default transition duration is 1 s; the window is
+    // [30.7, 31.7] s around the 31.2 s boundary. At 31.5 s the
+    // V2 Overlay (20.4–31.2 s) has ended, so only the two
+    // transition layers are visible in the compositor.
+    const project = buildSeedProject();
+    project.transitions = [
+      {
+        id: "tr-1",
+        leftClipId: "clip-v1-2",
+        rightClipId: "clip-v1-3",
+        durationUs: 1_000_000,
+        shaderId: "push",
+        params: {},
+      },
+    ];
+    const plan = evaluateFrame(project, 31_500_000);
+    expect(plan.layers.find((l) => l.clipId === "clip-v1-2")?.transition).toEqual({
+      typeId: "push",
+      progress: 0.8,
+      role: "outgoing",
+    });
+    expect(plan.layers.find((l) => l.clipId === "clip-v1-3")?.transition).toEqual({
+      typeId: "push",
+      progress: 0.8,
+      role: "incoming",
+    });
+    expect(plan.layers.map((l) => l.clipId)).not.toContain("clip-v2-1");
+  });
 });

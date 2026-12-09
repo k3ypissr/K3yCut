@@ -64,7 +64,11 @@ function makeRecordingContext(width: number, height: number): {
     drawImage: (...args: unknown[]) => calls.push(`drawImage(${args.length})`),
     fillText: (text: string) => calls.push(`fillText(${text})`),
     createLinearGradient: () => makeGradient(),
-    createRadialGradient: () => makeGradient(),
+    createRadialGradient: () => {
+      calls.push("createRadialGradient()");
+      return makeGradient();
+    },
+    arc: (x: number, y: number, r: number) => calls.push(`arc(${x},${y},${r})`),
     beginPath: () => calls.push("beginPath"),
     moveTo: () => calls.push("moveTo"),
     lineTo: () => calls.push("lineTo"),
@@ -557,5 +561,106 @@ describe("drawCompositedFrame (Step 10)", () => {
     });
     // The flash is a full-frame white fill on the offscreen canvas.
     expect((calls[0] ?? []).some((c) => c === "fillRect(0,0,960,540)")).toBe(true);
+  });
+
+  it("draws the black dip overlay for an active Fade to Black transition (fix round 3)", () => {
+    const { ctx } = makeRecordingContext(960, 540);
+    const { factory, calls } = capturingFactory();
+    const plan = {
+      timeUs: 0,
+      layers: [mockLayer()],
+      durationUs: 10_000_000,
+      hasVideo: true,
+      flashAlpha: 0,
+      dipAlpha: 1,
+    };
+    drawCompositedFrame(ctx, plan, () => ({ kind: "mock" }), {
+      ...baseOptions,
+      createCanvas: factory,
+    });
+    // The dip is a full-frame black fill on the offscreen canvas.
+    expect((calls[0] ?? []).some((c) => c === "fillRect(0,0,960,540)")).toBe(true);
+  });
+
+  it("draws a vignette gradient over a layer with the vignette effect (fix round 3)", () => {
+    const { ctx } = makeRecordingContext(960, 540);
+    const offscreenCalls: string[][] = [];
+    const layer = mockLayer({
+      effects: [{ id: "fx-v", shaderId: "vignette", params: { strength: 60 } }],
+    });
+    const plan = {
+      timeUs: 0,
+      layers: [layer],
+      durationUs: 10_000_000,
+      hasVideo: true,
+      flashAlpha: 0,
+    };
+    drawCompositedFrame(ctx, plan, () => ({ kind: "mock" }), {
+      ...baseOptions,
+      createCanvas: makeCanvasFactory(offscreenCalls),
+    });
+    // Without the effect there is no vignette pass: draw the same
+    // frame with a plain layer and count its gradients.
+    const { ctx: ctx2 } = makeRecordingContext(960, 540);
+    const offscreenCalls2: string[][] = [];
+    drawCompositedFrame(
+      ctx2,
+      { ...plan, layers: [mockLayer()] },
+      () => ({ kind: "mock" }),
+      { ...baseOptions, createCanvas: makeCanvasFactory(offscreenCalls2) },
+    );
+    // The mock frame itself paints radial gradients, so the
+    // vignette pass is one *extra* radial gradient, after the frame.
+    const countGradients = (calls: string[][]): number =>
+      calls.flat().filter((c) => c === "createRadialGradient()").length;
+    expect(countGradients(offscreenCalls)).toBe(countGradients(offscreenCalls2) + 1);
+  });
+
+  it("renders the new transition types without throwing (fix round 3)", () => {
+    for (const shaderId of ["push", "cross-zoom", "iris", "fade-black"]) {
+      const project = buildSeedProject();
+      project.transitions = [
+        {
+          id: "tr-1",
+          leftClipId: "clip-v1-1",
+          rightClipId: "clip-v1-2",
+          durationUs: 2_000_000,
+          shaderId,
+          params: {},
+        },
+      ];
+      const plan = evaluateFrame(project, 16_800_000);
+      expect(plan.layers.length).toBeGreaterThanOrEqual(2);
+      const { ctx } = makeRecordingContext(960, 540);
+      const offscreenCalls: string[][] = [];
+      expect(() =>
+        drawCompositedFrame(ctx, plan, () => ({ kind: "mock" }), {
+          ...baseOptions,
+          createCanvas: makeCanvasFactory(offscreenCalls),
+        }),
+      ).not.toThrow();
+    }
+    // Iris clips the incoming layer to a growing circle.
+    const project = buildSeedProject();
+    project.transitions = [
+      {
+        id: "tr-1",
+        leftClipId: "clip-v1-1",
+        rightClipId: "clip-v1-2",
+        durationUs: 2_000_000,
+        shaderId: "iris",
+        params: {},
+      },
+    ];
+    const plan = evaluateFrame(project, 16_800_000);
+    const { ctx } = makeRecordingContext(960, 540);
+    const offscreenCalls: string[][] = [];
+    drawCompositedFrame(ctx, plan, () => ({ kind: "mock" }), {
+      ...baseOptions,
+      createCanvas: makeCanvasFactory(offscreenCalls),
+    });
+    const allOffCalls = offscreenCalls.flat();
+    expect(allOffCalls.some((c) => c.startsWith("arc(0,0,"))).toBe(true);
+    expect(allOffCalls.some((c) => c === "clip")).toBe(true);
   });
 });

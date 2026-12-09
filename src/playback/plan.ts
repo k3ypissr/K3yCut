@@ -27,7 +27,7 @@ import type {
   TrackKind,
   Transform,
 } from "../project/types";
-import { flashAlphaAt, transitionProgressAt } from "../creative/transitions";
+import { dipToBlackAlphaAt, flashAlphaAt, transitionProgressAt } from "../creative/transitions";
 import { resolveClipProperties } from "../creative/keyframes";
 
 /** One visible clip, resolved for a single frame. */
@@ -76,6 +76,12 @@ export interface FramePlan {
   hasVideo: boolean;
   /** Step 10: white-flash overlay alpha (0 when no Flash is active). */
   flashAlpha: number;
+  /**
+   * Fix round 3: black-dip overlay alpha for Fade to Black (0 when
+   * none is active). Optional so older hand-built plans in tests
+   * keep compiling — the compositor treats a missing value as 0.
+   */
+  dipAlpha?: number;
 }
 
 /**
@@ -176,6 +182,7 @@ export function evaluateFrame(project: Project, timeUs: number): FramePlan {
   // render — the outgoing one past its end (holding its last frame)
   // and the incoming one before its start (holding its first frame).
   let flashAlpha = 0;
+  let dipAlpha = 0;
   for (const transition of projectTransitions(project)) {
     const left = findClipLocation(project, transition.leftClipId);
     const right = findClipLocation(project, transition.rightClipId);
@@ -186,6 +193,10 @@ export function evaluateFrame(project: Project, timeUs: number): FramePlan {
     flashAlpha = Math.max(
       flashAlpha,
       flashAlphaAt(transition, left.clip, timeUs),
+    );
+    dipAlpha = Math.max(
+      dipAlpha,
+      dipToBlackAlphaAt(transition, left.clip, timeUs),
     );
     // Outgoing: extend past the clip end, holding the last frame.
     const leftLayer = layers.find((l) => l.clipId === left.clip.id);
@@ -246,6 +257,7 @@ export function evaluateFrame(project: Project, timeUs: number): FramePlan {
     durationUs,
     hasVideo: layers.length > 0,
     flashAlpha,
+    dipAlpha,
   };
 }
 
