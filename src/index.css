@@ -1,0 +1,110 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/*
+ * Theme variables (Step 4). Values are space-separated RGB channels so
+ * Tailwind can apply opacity modifiers (rgb(var(--x) / <alpha-value>)).
+ *
+ * Dark = the exact spec §3 tokens. Light values are darkened where the
+ * dark token fails 4.5:1 on white — accent #00708F (5.65:1 on white,
+ * 4.73:1 on raised), track colours #2563EB / #0F766E / #B45309 /
+ * #7E22CE, danger #DC2626, success #047857, warning #B45309.
+ */
+:root,
+:root[data-theme="dark"] {
+  --color-workspace: 11 12 16;
+  --color-panel: 20 22 28;
+  --color-raised: 27 30 38;
+  --color-lane: 30 33 43;
+  --color-hairline: 42 46 59;
+  --color-ink: 232 234 240;
+  --color-ink-secondary: 154 160 176;
+  --color-ink-disabled: 90 96 112;
+  --color-accent: 0 212 255;
+  --color-accent-dim: 0 153 187;
+  --color-on-accent: 6 34 43;
+  --color-danger: 255 77 94;
+  --color-success: 45 212 160;
+  --color-warning: 255 176 32;
+  --color-track-video: 59 130 246;
+  --color-track-audio: 20 184 166;
+  --color-track-text: 245 158 11;
+  --color-track-effect: 168 85 247;
+  color-scheme: dark;
+}
+
+:root[data-theme="light"] {
+  --color-workspace: 242 243 245;
+  --color-panel: 255 255 255;
+  --color-raised: 233 235 238;
+  --color-lane: 237 239 242;
+  --color-hairline: 212 216 222;
+  --color-ink: 23 25 29;
+  --color-ink-secondary: 90 96 112;
+  --color-ink-disabled: 107 114 128;
+  --color-accent: 0 112 143;
+  --color-accent-dim: 0 95 115;
+  --color-on-accent: 255 255 255;
+  --color-danger: 220 38 38;
+  --color-success: 4 120 87;
+  --color-warning: 180 83 9;
+  --color-track-video: 37 99 235;
+  --color-track-audio: 15 118 110;
+  --color-track-text: 180 83 9;
+  --color-track-effect: 126 34 206;
+  color-scheme: light;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  background-color: rgb(var(--color-workspace));
+  color: rgb(var(--color-ink));
+  font-family: "Inter", system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+  overflow: hidden;
+}
+
+::selection {
+  background: rgb(var(--color-accent) / 0.3);
+}
+
+/*
+ * Scrollbar visuals are hidden app-wide (user request) — every
+ * scrollable panel, tab strip, and the timeline scrolls exactly as
+ * before (wheel, touch, keyboard, drag, programmatic), just without
+ * a visible thumb or track. Nothing here sets overflow: hidden on a
+ * scrollable container, so no scrolling is lost. Because the bars
+ * are zero-width there is no gutter to reserve, so layouts do not
+ * shift when content grows or shrinks.
+ */
+#root,
+#root * {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+#root *::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+  display: none;
+}
+
+/*
+ * Focus visibility safety net (Step 12 a11y audit). Most controls
+ * carry their own `focus-visible:outline-accent` classes, but any
+ * focusable element that does not — the timeline canvas, plain
+ * selects — still gets a visible accent ring. Tailwind's
+ * `focus-visible:outline-*` utilities win over this rule where
+ * both apply (higher specificity), so there is no double ring.
+ */
+:focus-visible {
+  outline: 2px solid rgb(var(--color-accent));
+  outline-offset: 1px;
+}
