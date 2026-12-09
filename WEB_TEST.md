@@ -899,9 +899,19 @@ The focused fix-verification script is `scripts/audit-fix-verify.mjs`
 
 ## 16. Workspaces fix manual checklist (2026-12-09)
 
-1. **No scrollbars:** scroll the Project panel, the timeline (wheel
-   over the lanes, and drag the ruler area), and the Inspector — content
-   moves, and no scrollbar thumb or track is visible anywhere.
+1. **Scrollbars (updated — fix round 2):** scroll the Project panel,
+   the Inspector and the timeline tracks (vertical) — content moves
+   and no scrollbar thumb or track is visible. The ONE exception is
+   the timeline's horizontal scroll: a thin (6px) CUSTOM thumb sits
+   at the bottom of the timeline — drag it and the timeline scrolls;
+   wheel over the lanes moves it too; clicking the track jumps it.
+   (It is built from divs, not a native scrollbar: a native thumb
+   could not be drag-tested in headless Chromium — a Playwright
+   mouse drag never engages a native thumb there, verified on a
+   plain test page — so the custom bar is what ships, and it works
+   the same in a real browser.) The Project tab row also stays
+   bar-free: hover it and roll the mouse wheel to scroll the tabs
+   left/right (Effects is reachable that way).
 2. **Workspaces differ:** click each workspace tab in the title bar
    (Edit, Color, Audio, Captions, Effects) and check the Project tab +
    Inspector focus change each time: Edit → Media tab, Video + Audio;
@@ -923,6 +933,36 @@ The focused fix-verification script is `scripts/audit-fix-verify.mjs`
    "Move / trim / split / delete are undoable" hint strip — the lanes
    are taller. The toolbar (tools, Snap/Ripple/Magnet, 500 clips,
    + Track, timecode, zoom + Fit, maximise) still works as one slim row.
+
+## 17. Fix round 2 manual checklist (2026-12-09)
+
+Run `npm run build && node scripts/verify-fix2.mjs` for the automated
+version (checks + screenshots in `docs/screenshots/fix2-*.png`).
+
+1. **Panel header labels gone:** there is no "PROJECT", "PROGRAM" or
+   "INSPECTOR" text at the top of any panel — each header is a slim
+   (32px) button-only strip. Collapse still works (Project collapses
+   to the icon rail and expands again); maximise still works.
+2. **Project tab row wheel scroll:** at 1280x800 the Effects tab is
+   cut off at first. Hover the tab row and roll the mouse wheel —
+   the row scrolls left/right with no scrollbar visible, and Effects
+   comes into view. Click it — it stays selected and in view. The
+   row's tabs still work by click and keyboard.
+3. **Timeline thin scrollbar:** zoom the timeline to 400% — a thin
+   (6px) custom thumb appears at the bottom of the timeline. Drag
+   its thumb right and the timeline scrolls; roll the wheel over the
+   lanes and the thumb follows; click the track and it jumps. The
+   thumb is the only visible scrollbar in the app (light theme:
+   light-grey thumb; dark theme: dark-grey thumb). It is keyboard
+   accessible (focus the thumb: ←/→ scroll 1 s, Home/End jump).
+4. **Program monitor slim row:** there is no "Dropped: … Drift: …"
+   stats text under the preview, and no second row of controls —
+   transport, In/Out/loop, timecode, Fit / Full / Blur fill and the
+   expand button all sit on one 36px row. Play, In, loop, the Fit
+   dropdown and expand all still work. The preview grew from 302px
+   to 330px tall at 1280x800 (+28px, the deleted stats line plus the
+   removed second row). The audio status is
+   still available as the timecode's tooltip.
 
 ## What to paste back
 
