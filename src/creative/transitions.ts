@@ -20,6 +20,8 @@ import type { Clip, Transition } from "../project/types";
 export interface TransitionTypeDef {
   id: string;
   label: string;
+  /** One-line description shown in the Transitions tab. */
+  description: string;
   /** False when the compositor cannot do this transition yet. */
   implemented: boolean;
   /** Why it is disabled (only when implemented is false). */
@@ -27,14 +29,22 @@ export interface TransitionTypeDef {
 }
 
 export const TRANSITION_TYPES: TransitionTypeDef[] = [
-  { id: "dissolve", label: "Dissolve", implemented: true },
-  { id: "wipe", label: "Wipe", implemented: true },
-  { id: "slide", label: "Slide", implemented: true },
-  { id: "flash", label: "Flash", implemented: true },
-  { id: "zoom-blur", label: "Zoom Blur", implemented: true },
+  { id: "dissolve", label: "Dissolve", description: "Crossfade — one clip melts into the next", implemented: true },
+  { id: "wipe", label: "Wipe", description: "The next clip sweeps in from the left", implemented: true },
+  { id: "slide", label: "Slide", description: "The next clip slides in from the right", implemented: true },
+  { id: "flash", label: "Flash", description: "A white flash at the cut", implemented: true },
+  { id: "zoom-blur", label: "Zoom Blur", description: "Zooms in with a blur that settles sharp", implemented: true },
+  // Fix round 3: four more, all rendered with the existing
+  // Canvas 2D primitives (translate / scale / alpha / clip-path /
+  // full-frame overlay) — no new engine needed.
+  { id: "push", label: "Push", description: "The next clip pushes the old one off screen", implemented: true },
+  { id: "cross-zoom", label: "Cross Zoom", description: "Zooms and crossfades at the same time", implemented: true },
+  { id: "iris", label: "Iris", description: "Opens like a camera iris onto the next clip", implemented: true },
+  { id: "fade-black", label: "Fade to Black", description: "Dips to black, then back up on the next clip", implemented: true },
   {
     id: "glitch",
     label: "Glitch",
+    description: "Digital glitch slices",
     implemented: false,
     disabledReason:
       "Not implemented — needs per-slice displacement of the incoming frame, which the Canvas 2D compositor cannot do faithfully. Planned with the WebGL2 compositor.",
@@ -86,4 +96,20 @@ export function flashAlphaAt(
   const progress = transitionProgressAt(transition, leftClip, timeUs);
   if (progress === null) return 0;
   return (1 - Math.abs(2 * progress - 1)) * 0.85;
+}
+
+/**
+ * Fix round 3: black-dip alpha for an active Fade to Black
+ * transition — same triangle shape as the flash (0 at both ends,
+ * 1 at the midpoint, where the frame is fully black).
+ */
+export function dipToBlackAlphaAt(
+  transition: Transition,
+  leftClip: Clip,
+  timeUs: number,
+): number {
+  if (transition.shaderId !== "fade-black") return 0;
+  const progress = transitionProgressAt(transition, leftClip, timeUs);
+  if (progress === null) return 0;
+  return 1 - Math.abs(2 * progress - 1);
 }

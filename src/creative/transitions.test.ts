@@ -5,6 +5,7 @@
 import { describe, expect, it } from "vitest";
 import {
   TRANSITION_TYPES,
+  dipToBlackAlphaAt,
   flashAlphaAt,
   transitionProgressAt,
   transitionWindowUs,
@@ -75,12 +76,45 @@ describe("flashAlphaAt", () => {
   });
 });
 
+describe("dipToBlackAlphaAt (fix round 3)", () => {
+  it("is fully black at the midpoint and 0 at the window ends", () => {
+    const left = clip("a", 0, 5_000_000);
+    const tr = transition("fade-black", 2_000_000);
+    expect(dipToBlackAlphaAt(tr, left, 4_000_000)).toBe(0);
+    expect(dipToBlackAlphaAt(tr, left, 5_000_000)).toBeCloseTo(1, 6);
+    expect(dipToBlackAlphaAt(tr, left, 6_000_000)).toBe(0);
+    expect(dipToBlackAlphaAt(tr, left, 4_500_000)).toBeCloseTo(0.5, 6);
+  });
+
+  it("is 0 for non-fade-black transitions", () => {
+    const left = clip("a", 0, 5_000_000);
+    expect(dipToBlackAlphaAt(transition("dissolve", 2_000_000), left, 5_000_000)).toBe(0);
+    expect(dipToBlackAlphaAt(transition("flash", 2_000_000), left, 5_000_000)).toBe(0);
+  });
+});
+
 describe("TRANSITION_TYPES registry", () => {
   it("marks Dissolve, Wipe, Slide, Flash and Zoom Blur implemented and Glitch disabled with a reason", () => {
     const implemented = TRANSITION_TYPES.filter((t) => t.implemented).map((t) => t.id);
-    expect(implemented).toEqual(["dissolve", "wipe", "slide", "flash", "zoom-blur"]);
+    expect(implemented).toEqual([
+      "dissolve",
+      "wipe",
+      "slide",
+      "flash",
+      "zoom-blur",
+      "push",
+      "cross-zoom",
+      "iris",
+      "fade-black",
+    ]);
     const glitch = TRANSITION_TYPES.find((t) => t.id === "glitch");
     expect(glitch?.implemented).toBe(false);
     expect(glitch?.disabledReason ?? "").toContain("per-slice");
+  });
+
+  it("gives every type a description", () => {
+    for (const type of TRANSITION_TYPES) {
+      expect(type.description.length).toBeGreaterThan(0);
+    }
   });
 });
