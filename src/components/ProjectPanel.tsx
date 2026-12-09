@@ -41,13 +41,25 @@ import {
   projectTransitions,
   removeEffectCommand,
   removeTransitionCommand,
+  setClipPropertyCommand,
   updateEffectCommand,
   useProjectStore,
 } from "../project";
 import type { Asset, Clip, MediaType } from "../project/types";
 import { usePlaybackStore } from "../playback/store";
-import { ADJUST_SHADER_ID, LUT_SHADER_ID, lutEffectOf } from "../creative/effects";
+import {
+  ADJUST_SHADER_ID,
+  EFFECT_PRESETS,
+  LUT_SHADER_ID,
+  VIGNETTE_SHADER_ID,
+  activePresetOnClip,
+  fullAdjustmentParams,
+  isPresetActiveOnClip,
+  lutEffectOf,
+} from "../creative/effects";
+import type { EffectPreset } from "../creative/effects";
 import { LutParseError, parseCube } from "../creative/lut";
+import { TEXT_ANIMATION_PRESETS } from "../creative/textPresets";
 import { TRANSITION_TYPES } from "../creative/transitions";
 import { useCreativeUiStore } from "../creative/ui";
 import { secondsToUs } from "../timeline/time";
@@ -250,11 +262,52 @@ function TextTab() {
   );
 }
 
-/** Effects tab: the selected clip's effect stack. */
+/**
+ * Effects tab (fix round 3): a CapCut-style starter set of effect
+ * presets, always visible — the old tab showed nothing but "Select
+ * a clip" until a clip was picked, which is why it looked empty.
+ * Every tile is a real preset (see EFFECT_PRESETS in
+ * src/creative/effects.ts): clicking applies it to the selected
+ * clip as an undoable command, clicking the active tile removes
+ * it again. The tiles stay visible with no clip selected, disabled
+ * with a hint, so the tab is never a blank wall. Below the grid:
+ * the clip's effect stack (remove per effect) and the text-animation
+ * presets for text clips; other clips point at the Inspector's
+ * Animation section for keyframe motion.
+ */
 function EffectsTab() {
   const selectedClip = useSelectedClipForPanel();
+  const selectedTrackKind = useProjectStore((state) => {
+    if (state.selectedClipId === null) return null;
+    return findClipLocation(state.project, state.selectedClipId)?.track.kind ?? null;
+  });
   const hasAdjust =
     selectedClip?.effects.some((e) => e.shaderId === ADJUST_SHADER_ID) ?? false;
+
+  const applyPreset = (preset: EffectPreset) => {
+    if (selectedClip === null) return;
+    const store = useProjectStore.getState();
+    const existing = selectedClip.effects.find((e) => e.shaderId === preset.shaderId);
+    if (existing !== undefined && isPresetActiveOnClip(preset, selectedClip)) {
+      store.dispatch(removeEffectCommand(selectedClip.id, existing.id));
+      return;
+    }
+    if (existing !== undefined) {
+      store.dispatch(
+        updateEffectCommand(selectedClip.id, existing.id, { ...preset.params }),
+      );
+    } else {
+      store.dispatch(
+        addEffectCommand(selectedClip.id, {
+          id: newId(
+            preset.shaderId === VIGNETTE_SHADER_ID ? "fx-vignette" : "fx-adjust",
+          ),
+          shaderId: preset.shaderId,
+          params: { ...preset.params },
+        }),
+      );
+    }
+  };
 
   const addAdjustment = () => {
     if (selectedClip === null) return;
@@ -262,36 +315,101 @@ function EffectsTab() {
       addEffectCommand(selectedClip.id, {
         id: newId("fx-adjust"),
         shaderId: ADJUST_SHADER_ID,
-        params: { exposure: 0, contrast: 0, saturation: 0 },
+        params: { ...fullAdjustmentParams({ exposure: 0, contrast: 0, saturation: 0 }) },
       }),
     );
   };
 
+  const setTextAnimation = (presetId: string) => {
+    if (selectedClip === null) return;
+    const text = selectedClip.text ?? { ...DEFAULT_TEXT_STYLE };
+    useProjectStore.getState().dispatch(
+      setClipPropertyCommand(selectedClip.id, {
+        text: { ...text, animationPresetId: presetId },
+      }),
+    );
+  };
+
+  const effectLabel = (effect: Clip["effects"][number]): string => {
+    if (effect.shaderId === ADJUST_SHADER_ID) {
+      const preset =
+        selectedClip === null ? null : activePresetOnClip(selectedClip);
+      return preset !== null && preset.shaderId === ADJUST_SHADER_ID
+        ? `Effect — ${preset.name}`
+        : "Adjustments";
+    }
+    if (effect.shaderId === LUT_SHADER_ID) {
+      return `LUT — ${typeof effect.params.lutName === "string" ? effect.params.lutName : "cube"}`;
+    }
+    if (effect.shaderId === VIGNETTE_SHADER_ID) {
+      const strength = effect.params.strength;
+      return `Vignette${typeof strength === "number" ? ` — ${strength}%` : ""}`;
+    }
+    return effect.shaderId;
+  };
+
   return (
     <div className="min-h-0 flex-1 overflow-y-auto p-2">
-      {selectedClip === null ? (
-        <p className="px-1 py-4 text-center text-xs text-ink-secondary">
-          Select a clip on the timeline to see its effects.
-        </p>
-      ) : (
+      <p className="px-1 pb-2 text-[11px] leading-relaxed text-ink-disabled">
+        {selectedClip === null
+          ? "Pick a clip on the timeline, then tap an effect to apply it."
+          : `Effects for “${selectedClip.name}” — tap a tile to apply it, tap it again to take it off.`}
+      </p>
+      <ul className="grid grid-cols-2 gap-1.5" aria-label="Effect presets">
+        {EFFECT_PRESETS.map((preset) => {
+          const active =
+            selectedClip !== null && isPresetActiveOnClip(preset, selectedClip);
+          return (
+            <li key={preset.id}>
+              <button
+                type="button"
+                data-testid={`effect-preset-${preset.id}`}
+                disabled={selectedClip === null}
+                aria-pressed={active}
+                onClick={() => applyPreset(preset)}
+                title={
+                  selectedClip === null
+                    ? "Select a clip on the timeline first"
+                    : active
+                      ? `Remove ${preset.name} from “${selectedClip.name}” — ${preset.description}`
+                      : `Apply ${preset.name} to “${selectedClip.name}” — ${preset.description}`
+                }
+                className={`w-full rounded-control border px-2 py-1.5 text-left transition-colors duration-ui ease-out focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-50 ${
+                  active
+                    ? "border-accent bg-accent/15 text-ink"
+                    : "border-hairline bg-raised text-ink hover:border-accent/50"
+                }`}
+              >
+                <span className="block truncate text-xs font-medium">{preset.name}</span>
+                <span className="block truncate text-[11px] text-ink-secondary">
+                  {preset.description}
+                </span>
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+
+      {selectedClip !== null && (
         <>
-          <div className="flex items-center justify-between px-1 pb-1">
-            <span className="truncate text-xs font-medium text-ink-secondary">
-              {selectedClip.name}
+          <div className="flex items-center justify-between px-1 pb-1 pt-3">
+            <span className="text-xs font-medium text-ink-secondary">
+              On this clip ({selectedClip.effects.length})
             </span>
             <button
               type="button"
               onClick={addAdjustment}
               disabled={hasAdjust}
-              title={hasAdjust ? "This clip already has an adjustment effect" : "Add exposure / contrast / saturation"}
+              title={hasAdjust ? "This clip already has an adjustment effect" : "Add exposure / contrast / saturation (sliders are in the Inspector's Color section)"}
               className={PANEL_BTN}
             >
               + Adjustment
             </button>
           </div>
           {selectedClip.effects.length === 0 ? (
-            <p className="px-1 py-2 text-xs leading-relaxed text-ink-disabled">
-              No effects on this clip. Add an adjustment (sliders are in the Inspector&apos;s Color section) or a LUT from the Filters/LUTs tab.
+            <p className="px-1 py-1 text-xs leading-relaxed text-ink-disabled">
+              No effects on this clip yet — tap a preset above, or add an
+              adjustment and tune it in the Inspector&apos;s Color section.
             </p>
           ) : (
             <ul className="space-y-1">
@@ -301,11 +419,7 @@ function EffectsTab() {
                   className="flex items-center justify-between rounded-control border border-hairline bg-raised px-2 py-1.5"
                 >
                   <span className="min-w-0 truncate text-xs text-ink">
-                    {effect.shaderId === ADJUST_SHADER_ID
-                      ? "Adjustments"
-                      : effect.shaderId === LUT_SHADER_ID
-                        ? `LUT — ${typeof effect.params.lutName === "string" ? effect.params.lutName : "cube"}`
-                        : effect.shaderId}
+                    {effectLabel(effect)}
                   </span>
                   <button
                     type="button"
@@ -323,6 +437,41 @@ function EffectsTab() {
                 </li>
               ))}
             </ul>
+          )}
+
+          <p className="px-1 pb-1 pt-3 text-xs font-medium text-ink-secondary">
+            Animation
+          </p>
+          {selectedTrackKind === "Text" ? (
+            <div className="flex flex-wrap gap-1.5 px-1" role="group" aria-label="Text animation presets">
+              {TEXT_ANIMATION_PRESETS.map((preset) => {
+                const active =
+                  (selectedClip.text?.animationPresetId ?? "none") === preset.id;
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    data-testid={`text-animation-${preset.id}`}
+                    aria-pressed={active}
+                    onClick={() => setTextAnimation(preset.id)}
+                    title={`Text entrance: ${preset.label}`}
+                    className={`rounded-control border px-2 py-1 text-xs transition-colors duration-ui ease-out focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent ${
+                      active
+                        ? "border-accent bg-accent/15 text-ink"
+                        : "border-hairline bg-raised text-ink-secondary hover:border-accent/50 hover:text-ink"
+                    }`}
+                  >
+                    {preset.label}
+                  </button>
+                );
+              })}
+            </div>
+          ) : (
+            <p className="px-1 text-[11px] leading-relaxed text-ink-disabled">
+              Clip motion lives in the Inspector&apos;s Animation section —
+              add keyframes for Position, Scale, Rotation or Opacity
+              (Effects workspace). Text clips get entrance animations here.
+            </p>
           )}
         </>
       )}
@@ -370,6 +519,12 @@ function TransitionsTab() {
 
   return (
     <div className="min-h-0 flex-1 overflow-y-auto p-2">
+      <p className="px-1 pb-2 text-[11px] leading-relaxed text-ink-disabled">
+        A transition blends the end of one clip into the start of the
+        next clip on the same track. Select a clip that has a neighbour
+        after it, pick a transition, and it shows on the timeline and
+        in playback.
+      </p>
       <label className="flex items-center gap-1.5 px-1 pb-2">
         <span className="text-xs text-ink-secondary">Duration</span>
         <select
@@ -397,9 +552,18 @@ function TransitionsTab() {
             className="rounded-control border border-hairline bg-raised px-2 py-1.5"
           >
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-medium text-ink">{type.label}</span>
+              <span className="min-w-0 text-xs font-medium text-ink">
+                {type.label}
+                <span
+                  className="block truncate text-[11px] font-normal text-ink-secondary"
+                  title={type.description}
+                >
+                  {type.description}
+                </span>
+              </span>
               <button
                 type="button"
+                data-testid={`transition-add-${type.id}`}
                 onClick={() => addTransition(type.id)}
                 disabled={!type.implemented || selectedClip === null || nextClip === null}
                 title={

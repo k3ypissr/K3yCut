@@ -51,13 +51,13 @@ export default function TitleBar({
   onOpenSettings,
 }: TitleBarProps) {
   return (
-    <div className="flex h-11 shrink-0 items-center gap-3 border-b border-hairline bg-panel px-3">
+    <div className="flex h-8 shrink-0 items-center gap-3 border-b border-hairline bg-panel px-3">
       <div className="flex min-w-0 items-center gap-2">
-        <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-control bg-accent/15 text-accent">
-          <Scissors className="h-4 w-4" aria-hidden="true" />
+        <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-control bg-accent/15 text-accent">
+          <Scissors className="h-3.5 w-3.5" aria-hidden="true" />
         </span>
-        <span className="text-[15px] font-semibold tracking-tight">K3yCut</span>
-        <span className="hidden truncate text-[13px] text-ink-secondary sm:inline">
+        <span className="text-sm font-semibold tracking-tight">K3yCut</span>
+        <span className="hidden truncate text-xs text-ink-secondary sm:inline">
           {projectName}
         </span>
       </div>
@@ -69,7 +69,7 @@ export default function TitleBar({
           onClick={onUndo}
           title="Undo (Ctrl+Z)"
           aria-label="Undo"
-          className="rounded-control p-1.5 text-ink-secondary transition-colors duration-ui ease-out hover:bg-raised hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:text-ink-disabled"
+          className="rounded-control p-1 text-ink-secondary transition-colors duration-ui ease-out hover:bg-raised hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:text-ink-disabled"
         >
           <Undo2 className="h-4 w-4" aria-hidden="true" />
         </button>
@@ -79,7 +79,7 @@ export default function TitleBar({
           onClick={onRedo}
           title="Redo (Ctrl+Shift+Z)"
           aria-label="Redo"
-          className="rounded-control p-1.5 text-ink-secondary transition-colors duration-ui ease-out hover:bg-raised hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:text-ink-disabled"
+          className="rounded-control p-1 text-ink-secondary transition-colors duration-ui ease-out hover:bg-raised hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:text-ink-disabled"
         >
           <Redo2 className="h-4 w-4" aria-hidden="true" />
         </button>
@@ -101,7 +101,7 @@ export default function TitleBar({
               aria-label={`${item.label} workspace`}
               title={item.description}
               onClick={() => onWorkspaceChange(item.id)}
-              className={`rounded-[4px] px-2.5 py-1 text-xs font-medium transition-colors duration-ui ease-out focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent ${
+              className={`rounded-[4px] px-2.5 py-0.5 text-xs font-medium transition-colors duration-ui ease-out focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent ${
                 active ? "bg-accent/15 text-accent" : "text-ink-secondary hover:text-ink"
               }`}
             >
@@ -120,7 +120,7 @@ export default function TitleBar({
           value={aspect}
           onChange={(event) => onAspectChange(event.target.value)}
           title="Aspect ratio — re-frames the Program monitor (Step 8); the letterbox fill is Blur or Colour in the monitor"
-          className="h-7 rounded-control border border-hairline bg-raised px-1.5 text-xs text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
+          className="h-6 rounded-control border border-hairline bg-raised px-1.5 text-xs text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
         >
           {ASPECTS.map((value) => (
             <option key={value} value={value}>
@@ -148,7 +148,7 @@ export default function TitleBar({
                     : "Pro mode — shows all inspector sections and audio meters"
                 }
                 onClick={() => onModeChange(value)}
-                className={`rounded-[4px] px-2 py-1 text-xs font-medium capitalize transition-colors duration-ui ease-out focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent ${
+                className={`rounded-[4px] px-2 py-0.5 text-xs font-medium capitalize transition-colors duration-ui ease-out focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent ${
                   active ? "bg-accent/15 text-accent" : "text-ink-secondary hover:text-ink"
                 }`}
               >
@@ -167,7 +167,7 @@ export default function TitleBar({
           aria-label={
             theme === "dark" ? "Switch to light theme" : "Switch to dark theme"
           }
-          className="rounded-control p-1.5 text-ink-secondary transition-colors duration-ui ease-out hover:bg-raised hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
+          className="rounded-control p-1 text-ink-secondary transition-colors duration-ui ease-out hover:bg-raised hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
         >
           {theme === "dark" ? (
             <Sun className="h-4 w-4" aria-hidden="true" />
@@ -181,7 +181,7 @@ export default function TitleBar({
           onClick={onOpenSettings}
           title="Settings"
           aria-label="Settings"
-          className="rounded-control p-1.5 text-ink-secondary transition-colors duration-ui ease-out hover:bg-raised hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
+          className="rounded-control p-1 text-ink-secondary transition-colors duration-ui ease-out hover:bg-raised hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
         >
           <Settings className="h-4 w-4" aria-hidden="true" />
         </button>
@@ -190,7 +190,7 @@ export default function TitleBar({
           type="button"
           onClick={onExport}
           title="Export (Ctrl+E)"
-          className="inline-flex h-7 items-center gap-1.5 rounded-control bg-accent px-3 text-xs font-semibold text-onaccent transition-colors duration-ui ease-out hover:opacity-90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
+          className="inline-flex h-6 items-center gap-1.5 rounded-control bg-accent px-2.5 text-xs font-semibold text-onaccent transition-colors duration-ui ease-out hover:opacity-90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
         >
           <Download className="h-3.5 w-3.5" aria-hidden="true" />
           Export

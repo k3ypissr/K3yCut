@@ -130,7 +130,7 @@ export default function MenuBar({ menus }: MenuBarProps) {
   return (
     <div
       ref={barRef}
-      className="flex h-9 shrink-0 items-center gap-0.5 border-b border-hairline bg-panel px-2"
+      className="flex h-8 shrink-0 items-center gap-0.5 border-b border-hairline bg-panel px-2"
       role="menubar"
       aria-label="Application menu"
     >
@@ -148,7 +148,7 @@ export default function MenuBar({ menus }: MenuBarProps) {
               aria-expanded={isOpen}
               onClick={() => setOpenMenu(isOpen ? null : menu.label)}
               onKeyDown={(event) => onMenuButtonKeyDown(event, menuIndex, menu)}
-              className={`rounded-control px-2.5 py-1 text-[13px] transition-colors duration-ui ease-out focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent ${
+              className={`rounded-control px-2.5 py-0.5 text-[13px] transition-colors duration-ui ease-out focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent ${
                 isOpen ? "bg-raised text-ink" : "text-ink-secondary hover:bg-raised hover:text-ink"
               }`}
             >
