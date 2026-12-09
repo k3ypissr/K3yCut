@@ -41,9 +41,15 @@ describe("Editor shell (Step 2)", () => {
     for (const workspace of ["Edit", "Color", "Audio", "Captions", "Effects"]) {
       expect(screen.getByRole("tab", { name: `${workspace} workspace` })).toBeInTheDocument();
     }
-    expect(screen.getByText("Project")).toBeInTheDocument();
-    expect(screen.getByText("Program")).toBeInTheDocument();
-    expect(screen.getByText("Inspector")).toBeInTheDocument();
+    // Panel header labels were removed (fix round 2) — the headers
+    // are slim button-only strips now. The panels are identified by
+    // their controls instead, which still work.
+    expect(screen.queryByText("Project")).not.toBeInTheDocument();
+    expect(screen.queryByText("Program")).not.toBeInTheDocument();
+    expect(screen.queryByText("Inspector")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Collapse Project panel")).toBeInTheDocument();
+    expect(screen.getByLabelText("Maximise Inspector panel")).toBeInTheDocument();
+    expect(screen.getByLabelText("Maximise Program panel")).toBeInTheDocument();
     // The "TIMELINE" header bar was removed (workspaces fix) — the
     // timeline is identified by its toolbar + canvas instead.
     expect(screen.getByLabelText("Timeline canvas — ruler, tracks, clips, playhead. Drag the ruler to scrub; drag clips to move them; drag clip edges to trim.")).toBeInTheDocument();
@@ -56,6 +62,44 @@ describe("Editor shell (Step 2)", () => {
     await waitFor(() => {
       expect(screen.getByText("v0.1.0")).toBeInTheDocument();
     });
+  });
+
+  it("fix round 2: Project tab row scrolls into view on tab change, and the timeline has a thin visible scrollbar", () => {
+    render(<App />);
+
+    // The tab strip shows no visible scrollbar (global rule) but the
+    // active tab is scrolled into view when it changes — jsdom has
+    // no scrollIntoView, so define one for this test and remove it
+    // afterwards.
+    const scrollIntoView = vi.fn();
+    const proto = HTMLElement.prototype as unknown as Record<string, unknown>;
+    const original = proto.scrollIntoView;
+    proto.scrollIntoView = scrollIntoView;
+    try {
+      fireEvent.click(screen.getByRole("tab", { name: "Effects tab" }));
+      expect(screen.getByRole("tab", { name: "Effects tab" })).toHaveAttribute(
+        "aria-selected",
+        "true",
+      );
+      expect(scrollIntoView).toHaveBeenCalled();
+    } finally {
+      if (original === undefined) {
+        delete proto.scrollIntoView;
+      } else {
+        proto.scrollIntoView = original;
+      }
+    }
+
+    // The timeline's thin scrollbar is a custom pointer-driven thumb
+    // (the only visible scrollbar in the app), role=slider, driven
+    // by the same scrollUs as the canvas. The tab row's no-scrollbar
+    // proof is the Playwright check (jsdom has no layout for it).
+    const bar = screen.getByTestId("timeline-scrollbar");
+    expect(bar).toBeInTheDocument();
+    const thumb = screen.getByTestId("timeline-scrollbar-thumb");
+    expect(thumb).toBeInTheDocument();
+    expect(thumb).toHaveAttribute("role", "slider");
+    expect(screen.getByTestId("project-tab-row")).toBeInTheDocument();
   });
 
   it("Step 4: an edit marks the project dirty (*) and undo clears it; Undo/Redo enable", () => {

@@ -31,6 +31,7 @@
   --color-track-audio: 20 184 166;
   --color-track-text: 245 158 11;
   --color-track-effect: 168 85 247;
+  --color-scrollbar-thumb: 90 96 112;
   color-scheme: dark;
 }
 
@@ -53,6 +54,7 @@
   --color-track-audio: 15 118 110;
   --color-track-text: 180 83 9;
   --color-track-effect: 126 34 206;
+  --color-scrollbar-thumb: 176 182 192;
   color-scheme: light;
 }
 
@@ -77,12 +79,24 @@ body {
 
 /*
  * Scrollbar visuals are hidden app-wide (user request) — every
- * scrollable panel, tab strip, and the timeline scrolls exactly as
- * before (wheel, touch, keyboard, drag, programmatic), just without
- * a visible thumb or track. Nothing here sets overflow: hidden on a
- * scrollable container, so no scrolling is lost. Because the bars
- * are zero-width there is no gutter to reserve, so layouts do not
- * shift when content grows or shrinks.
+ * scrollable panel, tab strip, and the timeline's vertical track
+ * scroll scroll exactly as before (wheel, touch, keyboard, drag,
+ * programmatic), just without a visible thumb or track. Nothing
+ * here sets overflow: hidden on a scrollable container, so no
+ * scrolling is lost. Because the bars are zero-width there is no
+ * gutter to reserve, so layouts do not shift when content grows
+ * or shrinks.
+ *
+ * DELIBERATE EXCEPTION (fix round 2, user request): the timeline's
+ * HORIZONTAL scroll shows a thin (6px) visible thumb. It is a
+ * CUSTOM pointer-driven bar built from divs (Timeline.tsx,
+ * `timeline-scrollbar` / `timeline-scrollbar-thumb`), not a native
+ * scrollbar — a native thumb could not be drag-tested in headless
+ * Chromium, so the bar is custom and the hidden-native-scrollbar
+ * rule below still applies to every native scrollbar in the app,
+ * including the timeline's (there is none). The thumb colour lives
+ * in `--color-scrollbar-thumb` (light grey on light, dark grey on
+ * dark). Everything else stays hidden.
  */
 #root,
 #root * {
