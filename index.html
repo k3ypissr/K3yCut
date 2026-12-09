@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>K3yCut</title>
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%230B0C10'/%3E%3Ctext x='16' y='23' font-family='sans-serif' font-size='20' font-weight='bold' fill='%2300D4FF' text-anchor='middle'%3EK%3C/text%3E%3C/svg%3E"
+    />
+    <style>
+      /* Avoid a dark flash before the app CSS loads. The inline
+         script below sets the matching background for the stored
+         theme before paint; this is the light default. */
+      html,
+      body {
+        background: #f2f3f5;
+      }
+    </style>
+    <script>
+      // Apply the theme before first paint (same logic as src/theme.ts):
+      // a stored choice wins, otherwise light is the default.
+      try {
+        var stored = window.localStorage.getItem("k3ycut:theme");
+        var theme = stored === "dark" || stored === "light" ? stored : "light";
+        document.documentElement.dataset.theme = theme;
+        if (theme === "dark") {
+          document.documentElement.style.background = "#0b0c10";
+        }
+      } catch (e) {
+        document.documentElement.dataset.theme = "light";
+      }
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

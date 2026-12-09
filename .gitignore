@@ -1,0 +1,12 @@
+# Dependencies
+node_modules/
+.pnp
+.pnp.*
+
+# Build outputs
+dist/
+dist-ssr/
+*.local
+
+# Generated / build info
+*.tsbuildinfo
