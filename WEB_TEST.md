@@ -964,6 +964,112 @@ version (checks + screenshots in `docs/screenshots/fix2-*.png`).
    removed second row). The audio status is
    still available as the timecode's tooltip.
 
+## 18. Fix round 3 manual checklist (2026-12-10) — slim header, default effects & transitions
+
+Run `npm run build && node scripts/verify-fix3.mjs` for the automated
+version (21 checks + screenshots in `docs/screenshots/fix3-*.png`).
+The script measures real preview pixels, so it is the proof — the
+steps below are the same checks done by hand.
+
+### 18.1 Slim header bar (was 80px, now 64px)
+
+1. **Measure:** at 1280x800 the menu row (File/Edit/Clip/Sequence/
+   Effects/Captions/View/Help) is 32px tall and the title row
+   (K3yCut — Untitled Project, undo/redo, workspace tabs, aspect,
+   Simple/Pro, theme toggle, Settings, Export) is 32px tall — 64px
+   total, 16px given back to the panels below.
+2. **Nothing lost:** every menu still opens, the title and dirty
+   `*` still show, all five workspace tabs (Edit/Color/Audio/
+   Captions/Effects) fit on one row with no wrapping or clipping,
+   and the theme toggle and Export button still work.
+
+### 18.2 Effects tab — 12 default presets (CapCut-style starter set)
+
+Open the Effects tab with no clip selected: it shows a hint
+("Pick a clip on the timeline, then tap an effect to apply it")
+and 12 disabled tiles — not an empty panel. Select a clip
+(e.g. click "Interview A" on V1) and the tiles enable.
+
+| Preset | What it does | Engine that renders it |
+| --- | --- | --- |
+| Vivid | Punchy colour and contrast | `adjust` effect → canvas `ctx.filter` (`brightness`/`contrast`/`saturate`) |
+| Faded | Soft, washed-out film | `adjust` effect → `ctx.filter` |
+| Black & White | Classic monochrome | `adjust` effect → `ctx.filter` (saturation −100) |
+| Noir | High-contrast monochrome | `adjust` effect → `ctx.filter` |
+| Sepia | Warm aged-photo tone | `adjust` effect → `ctx.filter` (`sepia()`) |
+| Vintage | Faded 70s film | `adjust` effect → `ctx.filter` (`sepia()` + contrast) |
+| Warm | Golden-hour warmth | `adjust` effect → `ctx.filter` (`hue-rotate()` + saturation) |
+| Cool | Cold blue evening tone | `adjust` effect → `ctx.filter` (`hue-rotate()` + saturation) |
+| High Contrast | Crisp, punchy contrast | `adjust` effect → `ctx.filter` |
+| Soft Focus | Dreamy gentle blur | `adjust` effect → `ctx.filter` (`blur()`) |
+| Matte | Low-contrast matte look | `adjust` effect → `ctx.filter` |
+| Vignette | Darkened corners, bright centre | `vignette` effect → radial-gradient overlay in the compositor |
+
+1. **Apply:** click "Black & White" — the tile highlights, the
+   preview turns monochrome at once, and "On this clip (1)" appears
+   under the grid with a remove (×) button.
+2. **Toggle off:** click the highlighted tile again — the effect
+   comes off and the preview returns to colour. The effect is an
+   undoable command (Ctrl+Z removes it, Ctrl+Shift+Z re-applies it).
+3. **Stack:** apply two presets (e.g. Sepia + Vignette) — both list
+   under "On this clip". "+ Adjustment" still opens the full
+   exposure/contrast/saturation editor, and LUTs still work the same
+   way (Inspector → Effects, or the Effects workspace).
+4. **Not listed on purpose:** Sharpen, Chromatic Aberration,
+   Noise/Grain and Glow are NOT in the tab — the Canvas 2D
+   compositor has no primitive for them, so they are documented in
+   `src/creative/effects.ts` instead of shown as fake tiles.
+
+### 18.3 Transitions tab — 9 working transitions + Glitch disabled
+
+Open the Transitions tab: a hint line, a Duration selector
+(0.5/1/2/3 s, default 1 s), then 9 tiles with a description and an
+Add button each, plus Glitch listed but disabled with its reason.
+
+| Transition | Engine that renders it |
+| --- | --- |
+| Dissolve | compositor `globalAlpha` crossfade |
+| Wipe | compositor clip-rect on the incoming layer |
+| Slide | compositor `translate` on the incoming layer |
+| Flash | white overlay, `flashAlpha` peaking at the midpoint |
+| Zoom Blur | compositor `scale` on the incoming layer |
+| Push | compositor `translate` on both layers (outgoing slides left, incoming slides in from the right) |
+| Cross Zoom | compositor `scale` + `globalAlpha` on the incoming layer |
+| Iris | compositor circular clip on the incoming layer |
+| Fade to Black | black overlay, `dipAlpha` peaking at the midpoint |
+| Glitch (disabled) | Not implemented — needs per-slice displacement of the incoming frame, which the Canvas 2D compositor cannot do faithfully. Planned with the WebGL2 compositor. |
+
+1. **Add:** select "B-roll city" on V1 (it has "Drone sunset"
+   after it), pick Duration 1 s, click Push's Add — "Push · 1.0s"
+   appears under "On the timeline", and a marker shows on the
+   timeline at the cut.
+2. **See it:** scrub to 31.5 s (inside the 1 s window around the
+   31.2 s cut) — the preview shows B-roll sliding out left as
+   Drone slides in from the right. (Do not judge a transition at
+   the 16.8 s or 31.2 s cut itself: at 16.8 s the Title card
+   (T1, zIndex 3) and at 31.2 s the V2 Overlay (zIndex 2) each draw
+   full-frame and opaque over both clips, so the transition
+   composites underneath them and is invisible there. The window
+   runs past the Overlay's end, so 31.5 s is the visible instant.)
+3. **Remove / undo:** the × on the "On the timeline" entry removes
+   the transition; Ctrl+Z undoes an add.
+
+### 18.4 Animation — surfaced, not rebuilt
+
+No new animation engine was built. What already existed is now
+surfaced in the Effects tab:
+
+1. **Text clips:** select the "Title card" clip on T1 — the
+   Effects tab shows an Animation section with four chips:
+   Typewriter, Pop, Slide, Bounce (the Step 10 text presets in
+   `src/creative/textPresets.ts`, rendered by the compositor).
+   Click Typewriter — it highlights and the text animates in the
+   preview.
+2. **Other clips:** the Animation section points to the Inspector
+   Animation area (keyframes: Position X/Y, Scale, Rotation,
+   Opacity — `src/creative/keyframes.ts`), reached from the
+   Effects workspace or Pro mode. Keyframe behaviour is unchanged.
+
 ## What to paste back
 
 If anything fails, paste:

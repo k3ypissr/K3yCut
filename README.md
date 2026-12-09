@@ -175,6 +175,55 @@ connections go stale), so the verify script runs the background
 phase in its own fresh browser — on a normal machine both models
 load in one session. See WEB_TEST.md §13.
 
+**Fix round 3 (2026-12-10, user feedback on the live site):** the
+header bar was too tall, and the Effects / Transitions tabs looked
+empty.
+- **Header slimmed 80px → 64px:** MenuBar 36px → 32px and TitleBar
+  44px → 32px (smaller row heights and padding only — nothing moved
+  or merged). Every menu, the title/dirty indicator, all five
+  workspace tabs, the theme toggle and Export are still there and
+  readable at 1280x800.
+- **Effects tab — 12 default presets:** Vivid, Faded, Black & White,
+  Noir, Sepia, Vintage, Warm, Cool, High Contrast, Soft Focus, Matte
+  (all built on the existing `adjust` effect — exposure/contrast/
+  saturation plus new `sepia`, `hueRotate` and `blurPx` channels,
+  rendered by the compositor through canvas `ctx.filter`) and
+  Vignette (a new `vignette` effect — a radial-gradient overlay in
+  the compositor). Clicking a tile applies it to the selected clip
+  as an undoable command; clicking again takes it off. The tab used
+  to show only "Select a clip…" plus "+ Adjustment" with no clip
+  selected, which is why it looked empty. Sharpen, Chromatic
+  Aberration, Noise/Grain and Glow are deliberately NOT listed —
+  Canvas 2D has no primitive for them (documented in
+  `src/creative/effects.ts`).
+- **Transitions tab — 9 working transitions:** the five Step 10
+  types (Dissolve, Wipe, Slide, Flash, Zoom Blur) plus four new
+  ones rendered with existing compositor primitives — Push
+  (translate both layers), Cross Zoom (scale + alpha), Iris
+  (circular clip) and Fade to Black (black-dip overlay, same
+  triangle shape as Flash). Each tile shows its name, a description
+  and an Add button; Glitch stays listed but disabled with its
+  reason. The tab was never actually empty — the five types were
+  there, but every Add button was disabled until a clip with a next
+  clip was selected, with no hint saying so; there is now a hint
+  line at the top of the tab.
+- **Animation surfaced:** no new engine — the Effects tab now shows
+  the Step 10 text-animation presets (Typewriter / Pop / Slide /
+  Bounce) for text clips, and points other clips at the Inspector
+  Animation keyframe section.
+- Verified by `scripts/verify-fix3.mjs` (21/21 checks): header
+  heights measured at 1280x800, Black & White applied to a clip
+  changes the preview pixels (mean abs diff 27.12) and toggling it
+  off restores the frame exactly, a 1 s Push between B-roll city
+  and Drone sunset renders at 31.5 s (mean abs diff 57.33).
+  Two verification traps, both documented in WEB_TEST.md §18: a
+  ruler click deselects the clip, so the script re-selects after
+  every seek; and neither boundary midpoint is usable for a pixel
+  check — at 16.8 s the Title card (T1, zIndex 3) and at 31.2 s the
+  V2 Overlay (zIndex 2) each draw full-frame and opaque over both
+  transition clips, so the transition is invisible there. See
+  WEB_TEST.md §18 for the preset lists.
+
 **Step 10 status:** creative tools — keyframes, speed, text,
 transitions, adjustments + `.cube` LUTs. The Inspector gains four
 sections for the selected clip: **Speed** (rate scrub editing the
@@ -191,14 +240,18 @@ preview, committing one undoable command on pointer-up. Text clips
 are added from the Project panel's **Text** tab (5 s on T1 at the
 playhead) and render in the compositor with stroke/shadow/pill and
 the JSON presets (none / Typewriter / Pop / Slide / Bounce). The
-**Transitions** tab lists the six-transition registry with a duration
-select — Dissolve, Wipe, Slide, Flash and Zoom Blur are fully
-implemented; **Glitch is disabled with its reason** (needs per-slice
+**Transitions** tab lists nine working transitions with a duration
+select — Dissolve, Wipe, Slide, Flash, Zoom Blur, Push, Cross Zoom,
+Iris and Fade to Black (fix round 3 added the last four);
+**Glitch is disabled with its reason** (needs per-slice
 displacement the Canvas 2D compositor cannot do faithfully; planned
 with the WebGL2 compositor). The **Filters/LUTs** tab imports `.cube`
 files (3D LUTs up to 33³; the raw text is stored in the project so it
 survives save/open) and applies them per clip, and the **Effects**
-tab manages the clip's effect stack. Preview and export use the same
+tab shows 12 default presets (Vivid, Faded, Black & White, Noir,
+Sepia, Vintage, Warm, Cool, High Contrast, Soft Focus, Matte,
+Vignette) plus the clip's effect stack and, for text clips, the
+animation presets. Preview and export use the same
 compositor path — verified by `scripts/verify-step10.mjs` (21/21
 checks): two opacity keyframes (100 → 20) visibly fade the frame in
 the preview, a real 2×2×2 red-inverting `.cube` changes the frame, a
@@ -306,7 +359,7 @@ block during a 4K import).
 | Error boundary + diagnostic log (Step 12) | Real: render errors show a fallback with Try again / Download diagnostic log / Reload app; the log (last 500 entries, local only) is downloadable from Settings → Diagnostics |
 | Accessibility (Step 12) | Real: arrow-key menus, skip link to the timeline, visible focus rings on every focusable element, WCAG 4.5:1 text contrast in both themes (asserted in `src/settings/contrast.test.ts`) |
 | Tool select (V/B/H/Z), snap (S), zoom (+/−), Shortcuts dialog (Ctrl+/ or ?) | Working shortcuts — and rebindable in Settings → Keyboard shortcuts since Step 12 |
-| Speed / reverse / freeze, Colour adjustments, keyframes, text, transitions, LUTs | Real (Step 10): Inspector Speed / Color / Animation / Text sections + Project panel Text / Effects / Transitions / Filters-LUTs tabs; Dissolve, Wipe, Slide, Flash, Zoom Blur fully working, Glitch disabled with its reason |
+| Speed / reverse / freeze, Colour adjustments, keyframes, text, transitions, LUTs | Real (Step 10 + fix round 3): Inspector Speed / Color / Animation / Text sections + Project panel Text / Effects / Transitions / Filters-LUTs tabs; Dissolve, Wipe, Slide, Flash, Zoom Blur, Push, Cross Zoom, Iris, Fade to Black fully working, Glitch disabled with its reason; 12 default effect presets (Vivid, Faded, Black & White, Noir, Sepia, Vintage, Warm, Cool, High Contrast, Soft Focus, Matte, Vignette) |
 | Captions + local AI | Real (Step 11): Whisper auto-captions, DSP beat detection, experimental ONNX background removal, `.srt`/`.vtt` round-trip — see the Step 11 status at the top |
 | Everything else (stickers) | Disabled or shows an honest “Available in Step N” note |
 
