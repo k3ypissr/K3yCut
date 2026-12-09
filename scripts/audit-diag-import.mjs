@@ -1,0 +1,21 @@
+/* Diagnose the import step in isolation. */
+import { chromium } from "playwright-core";
+const CHROME = `${process.env.HOME}/.cache/ms-playwright/chromium-1187/chrome-linux/chrome`;
+const browser = await chromium.launch({ executablePath: CHROME, args: ["--no-sandbox"] });
+const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+page.on("pageerror", (e) => console.log("PAGEERROR", String(e)));
+page.on("console", (m) => { if (m.type() === "error") console.log("CONSOLE-ERROR", m.text()); });
+page.on("dialog", (d) => { console.log("DIALOG:", d.message()); void d.accept(); });
+await page.goto("http://127.0.0.1:4173/", { waitUntil: "networkidle" });
+await page.waitForTimeout(800);
+console.log("import input count:", await page.locator('[data-testid="import-input"]').count());
+await page.click('button[role="menuitem"]:has-text("File")');
+await page.waitForTimeout(300);
+await page.click('[role="menu"] button:has-text("New Project")');
+await page.waitForTimeout(500);
+console.log("clips after New Project:", (await page.evaluate(() => window.__k3ycutGetProject())).tracks.flatMap((t) => t.clips).length);
+await page.setInputFiles('[data-testid="import-input"]', "/tmp/k3ycut-audit/audit-audio.webm");
+await page.waitForTimeout(1500);
+console.log("assets after import:", JSON.stringify((await page.evaluate(() => window.__k3ycutGetProject())).assets.map((a) => a.sourcePath)));
+console.log("media debug:", JSON.stringify(await page.evaluate(() => window.__k3ycutMediaDebug())).slice(0, 600));
+await browser.close();
