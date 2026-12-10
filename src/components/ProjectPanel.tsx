@@ -65,8 +65,15 @@ import {
   ANIMATION_PRESETS,
   isAnimationPresetActive,
   resolveAnimationPresetKeyframes,
+  retimeActiveAnimationPresets,
 } from "../creative/animationPresets";
 import type { AnimationPreset } from "../creative/animationPresets";
+import {
+  SPEED_RAMP_PRESET_ID,
+  TRENDING_PRESETS,
+  isSpeedRampActive,
+  speedRampPoints,
+} from "../creative/trendingPresets";
 import { TRANSITION_TYPES } from "../creative/transitions";
 import { useCreativeUiStore } from "../creative/ui";
 import { secondsToUs } from "../timeline/time";
@@ -296,9 +303,10 @@ function TextTab() {
  * with a hint, so the tab is never a blank wall. Below the grid:
  * the clip's effect stack (remove per effect) and the animation
  * presets: CapCut-style clip animation (fix round 4, keyframes only
- * — see src/creative/animationPresets.ts) plus the text-animation
- * presets for text clips; other clips point at the Inspector's
- * Animation section for keyframe motion.
+ * — see src/creative/animationPresets.ts), the Trending /
+ * Reels-style presets + Speed Ramp (fix round 5, same engine),
+ * plus the text-animation presets for text clips; other clips point
+ * at the Inspector's Animation section for keyframe motion.
  */
 function EffectsTab() {
   const selectedClip = useSelectedClipForPanel();
@@ -314,13 +322,23 @@ function EffectsTab() {
     if (selectedClip === null) return;
     const store = useProjectStore.getState();
     const existing = selectedClip.effects.find((e) => e.shaderId === preset.shaderId);
+    // Fix round 5: an applied preset carries its id + strength in
+    // the params, so the tile stays active while its Strength
+    // slider is tuned, and the slider can re-scale the preset's
+    // base values. (Vignette's strength IS its intensity, so it
+    // needs no separate strength field.)
+    const params = {
+      ...preset.params,
+      presetId: preset.id,
+      ...(preset.shaderId === ADJUST_SHADER_ID ? { strength: 100 } : {}),
+    };
     if (existing !== undefined && isPresetActiveOnClip(preset, selectedClip)) {
       store.dispatch(removeEffectCommand(selectedClip.id, existing.id));
       return;
     }
     if (existing !== undefined) {
       store.dispatch(
-        updateEffectCommand(selectedClip.id, existing.id, { ...preset.params }),
+        updateEffectCommand(selectedClip.id, existing.id, { ...params }),
       );
     } else {
       store.dispatch(
@@ -329,7 +347,7 @@ function EffectsTab() {
             preset.shaderId === VIGNETTE_SHADER_ID ? "fx-vignette" : "fx-adjust",
           ),
           shaderId: preset.shaderId,
-          params: { ...preset.params },
+          params: { ...params },
         }),
       );
     }
@@ -397,6 +415,59 @@ function EffectsTab() {
           spanEndUs,
           resolved,
         ),
+      );
+    }
+  };
+
+  /**
+   * Fix round 5: changing the Motion duration re-times the
+   * animation already on the clip (one undoable command), instead
+   * of only setting the default for the next apply — the applied
+   * preset's tile stays active at the new duration.
+   */
+  const changeAnimDuration = (nextSec: number) => {
+    const prevSec = animDurationSec;
+    setAnimDurationSec(nextSec);
+    if (selectedClip === null || prevSec === nextSec) return;
+    const retimed = retimeActiveAnimationPresets(
+      selectedClip,
+      [...ANIMATION_PRESETS, ...TRENDING_PRESETS],
+      prevSec,
+      nextSec,
+    );
+    if (retimed === null) return;
+    useProjectStore.getState().dispatch(
+      replaceClipKeyframesCommand(
+        selectedClip.id,
+        `Retiming animation (${prevSec}s → ${nextSec}s)`,
+        retimed.properties,
+        retimed.spanStartUs,
+        retimed.spanEndUs,
+        retimed.keyframes,
+      ),
+    );
+  };
+
+  /**
+   * Fix round 5: Speed Ramp — not a keyframe preset. It writes a
+   * speed curve (50% at the clip start, 200% at the end) through
+   * the existing speed engine, so it is undoable and shows up in
+   * the Inspector Speed section. Toggling it off restores 100%.
+   */
+  const applySpeedRamp = () => {
+    if (selectedClip === null) return;
+    const store = useProjectStore.getState();
+    if (isSpeedRampActive(selectedClip)) {
+      store.dispatch(
+        setClipPropertyCommand(selectedClip.id, {
+          speedCurve: [{ timeUs: 0, rate: 100 }],
+        }),
+      );
+    } else {
+      store.dispatch(
+        setClipPropertyCommand(selectedClip.id, {
+          speedCurve: speedRampPoints(selectedClip.timelineDurationUs),
+        }),
       );
     }
   };
@@ -512,9 +583,9 @@ function EffectsTab() {
             <span className="text-xs text-ink-secondary">Motion</span>
             <select
               value={animDurationSec}
-              onChange={(event) => setAnimDurationSec(Number(event.target.value))}
+              onChange={(event) => changeAnimDuration(Number(event.target.value))}
               aria-label="Animation duration"
-              title="How long entrance and exit animations run. Whole-clip motions (Pulse, Float, Shake) loop over the full clip instead."
+              title="How long entrance and exit animations run. Changing it re-times the animation already on the clip. Whole-clip motions (Pulse, Float, Shake) loop over the full clip instead."
               className="h-7 rounded-control border border-hairline bg-raised px-2 text-xs text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
             >
               <option value={0.5}>0.5 s</option>
@@ -554,6 +625,68 @@ function EffectsTab() {
                 </li>
               );
             })}
+          </ul>
+          {/* Fix round 5: TikTok / Douyin / Reels-style presets —
+              same keyframe engine as the CapCut set above, plus the
+              Speed Ramp tile (writes the clip's speed curve). */}
+          <p className="px-1 pb-1 pt-3 text-xs font-medium text-ink-secondary">
+            Trending
+          </p>
+          <ul className="grid grid-cols-2 gap-1.5" aria-label="Trending animation presets">
+            {TRENDING_PRESETS.map((preset) => {
+              const active =
+                selectedClip !== null &&
+                isAnimationPresetActive(preset, selectedClip, animDurationSec);
+              const wholeClip = preset.span === "whole";
+              return (
+                <li key={preset.id}>
+                  <button
+                    type="button"
+                    data-testid={`trending-preset-${preset.id}`}
+                    aria-pressed={active}
+                    onClick={() => applyAnimationPreset(preset)}
+                    title={
+                      active
+                        ? `Remove ${preset.name} from “${selectedClip.name}” — ${preset.description}`
+                        : `Apply ${preset.name} to “${selectedClip.name}” — ${preset.description}${wholeClip ? " Runs over the whole clip." : ""}`
+                    }
+                    className={`w-full rounded-control border px-2 py-1.5 text-left transition-colors duration-ui ease-out focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent ${
+                      active
+                        ? "border-accent bg-accent/15 text-ink"
+                        : "border-hairline bg-raised text-ink hover:border-accent/50"
+                    }`}
+                  >
+                    <span className="block truncate text-xs font-medium">{preset.name}</span>
+                    <span className="block truncate text-[11px] text-ink-secondary">
+                      {preset.description}
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
+            <li>
+              <button
+                type="button"
+                data-testid={`trending-preset-${SPEED_RAMP_PRESET_ID}`}
+                aria-pressed={selectedClip !== null && isSpeedRampActive(selectedClip)}
+                onClick={applySpeedRamp}
+                title={
+                  selectedClip !== null && isSpeedRampActive(selectedClip)
+                    ? `Remove Speed Ramp from “${selectedClip.name}” — back to 100% speed`
+                    : `Apply Speed Ramp to “${selectedClip.name}” — slow start (50%), fast finish (200%). Writes speed points; tune them in the Inspector's Speed section.`
+                }
+                className={`w-full rounded-control border px-2 py-1.5 text-left transition-colors duration-ui ease-out focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent ${
+                  selectedClip !== null && isSpeedRampActive(selectedClip)
+                    ? "border-accent bg-accent/15 text-ink"
+                    : "border-hairline bg-raised text-ink hover:border-accent/50"
+                }`}
+              >
+                <span className="block truncate text-xs font-medium">Speed Ramp</span>
+                <span className="block truncate text-[11px] text-ink-secondary">
+                  Slow start, fast finish.
+                </span>
+              </button>
+            </li>
           </ul>
           {selectedTrackKind === "Text" ? (
             <>

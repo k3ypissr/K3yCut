@@ -11,6 +11,7 @@ import {
   findClipLocation,
   removeEffectCommand,
   removeKeyframeCommand,
+  replaceClipKeyframesCommand,
   setClipPropertyCommand,
   setKeyframeCommand,
   updateEffectCommand,
@@ -22,14 +23,25 @@ import {
   ANIMATABLE_PROPERTIES,
   resolveClipProperties,
 } from "../creative/keyframes";
+import {
+  ANIMATION_PRESETS,
+  findActiveAnimationPreset,
+  resolveAnimationPresetKeyframes,
+  retimeActiveAnimationPresets,
+} from "../creative/animationPresets";
 import type { KeyframeCurve } from "../project/types";
+import { TRENDING_PRESETS, isSpeedRampActive } from "../creative/trendingPresets";
+import { effectParamsWithStrength, effectStrengthOf } from "../creative/effectStrength";
 import {
   ADJUST_SHADER_ID,
   DEFAULT_ADJUSTMENT,
   LUT_SHADER_ID,
+  activePresetOnClip,
   adjustmentOf,
   lutEffectOf,
+  lutIntensityOfEffect,
 } from "../creative/effects";
+import SliderRow from "./SliderRow";
 import { LutParseError, parseCube } from "../creative/lut";
 import { TEXT_ANIMATION_PRESETS } from "../creative/textPresets";
 import { useCreativeUiStore } from "../creative/ui";
@@ -443,10 +455,19 @@ export default function Inspector({
   const adjustment =
     selectedClip === null ? { ...DEFAULT_ADJUSTMENT } : adjustmentOf(selectedClip);
   const lutEffect = selectedClip === null ? null : lutEffectOf(selectedClip);
-  const setAdjustment = (field: "exposure" | "contrast" | "saturation", value: number) => {
+  const setAdjustment = (
+    field: "exposure" | "contrast" | "saturation" | "sepia" | "hueRotate" | "blurPx",
+    value: number,
+  ) => {
     if (selectedClip === null) return;
     const store = useProjectStore.getState();
-    const next = { ...adjustment, [field]: Math.round(value) };
+    // Fix round 5: hand-tuning a channel writes the six raw
+    // channels only, so a preset id / strength left in the params
+    // is dropped — the clip no longer matches the preset, and the
+    // Effects tab tile stops claiming it does. Blur keeps one
+    // decimal (0.5 px steps); the rest are integers.
+    const rounded = field === "blurPx" ? Math.round(value * 10) / 10 : Math.round(value);
+    const next = { ...adjustment, [field]: rounded };
     const existing = selectedClip.effects.find((e) => e.shaderId === ADJUST_SHADER_ID);
     if (existing === undefined) {
       store.dispatch(
@@ -551,6 +572,81 @@ export default function Inspector({
       .getState()
       .selectKeyframe({ clipId: selectedClip.id, property: animProperty, timeUs: localPlayheadUs });
   };
+
+  // --- Fix round 5: the applied animation preset + its speed ---
+  // The preset the clip currently holds (tried at each Motion
+  // duration), so the Inspector can show its name, re-time it and
+  // remove it without opening the Effects tab.
+  const appliedAnimation =
+    selectedClip === null
+      ? null
+      : findActiveAnimationPreset(selectedClip, [...ANIMATION_PRESETS, ...TRENDING_PRESETS]);
+  const speedRampActive = selectedClip !== null && isSpeedRampActive(selectedClip);
+
+  const retimeAppliedAnimation = (nextSec: number) => {
+    if (selectedClip === null || appliedAnimation === null) return;
+    const prevSec = appliedAnimation.durationSec;
+    if (prevSec === nextSec) return;
+    const retimed = retimeActiveAnimationPresets(
+      selectedClip,
+      [...ANIMATION_PRESETS, ...TRENDING_PRESETS],
+      prevSec,
+      nextSec,
+    );
+    if (retimed === null) return;
+    useProjectStore.getState().dispatch(
+      replaceClipKeyframesCommand(
+        selectedClip.id,
+        `Retiming animation (${prevSec}s → ${nextSec}s)`,
+        retimed.properties,
+        retimed.spanStartUs,
+        retimed.spanEndUs,
+        retimed.keyframes,
+      ),
+    );
+  };
+
+  const removeAppliedAnimation = () => {
+    if (selectedClip === null) return;
+    const store = useProjectStore.getState();
+    if (appliedAnimation !== null) {
+      const resolved = resolveAnimationPresetKeyframes(
+        appliedAnimation.preset,
+        selectedClip.timelineDurationUs,
+        appliedAnimation.durationSec,
+      );
+      if (resolved.length === 0) return;
+      const properties = [...new Set(resolved.map((k) => k.property))];
+      store.dispatch(
+        replaceClipKeyframesCommand(
+          selectedClip.id,
+          `Remove ${appliedAnimation.preset.name} animation`,
+          properties,
+          Math.min(...resolved.map((k) => k.timeUs)),
+          Math.max(...resolved.map((k) => k.timeUs)),
+          [],
+        ),
+      );
+      return;
+    }
+    if (speedRampActive) {
+      store.dispatch(
+        setClipPropertyCommand(selectedClip.id, {
+          speedCurve: [{ timeUs: 0, rate: 100 }],
+        }),
+      );
+    }
+  };
+
+  // --- Fix round 5: effect strength (Color section) ---
+  const adjustEffect =
+    selectedClip?.effects.find((e) => e.shaderId === ADJUST_SHADER_ID) ?? null;
+  const adjustStrength =
+    selectedClip === null || adjustEffect === null
+      ? null
+      : effectStrengthOf(selectedClip, adjustEffect);
+  const activeEffectPreset =
+    selectedClip === null ? null : activePresetOnClip(selectedClip);
 
   // --- Text ---
   const textStyle: TextStyle =
@@ -871,6 +967,36 @@ export default function Inspector({
               <ScrubField label="Exposure" value={adjustment.exposure} defaultValue={0} onChange={(v) => setAdjustment("exposure", v)} min={-100} max={100} step={1} disabled={selectedClip === null} disabledTitle="Select a clip on the timeline to adjust it" />
               <ScrubField label="Contrast" value={adjustment.contrast} defaultValue={0} onChange={(v) => setAdjustment("contrast", v)} min={-100} max={100} step={1} disabled={selectedClip === null} disabledTitle="Select a clip on the timeline to adjust it" />
               <ScrubField label="Saturation" value={adjustment.saturation} defaultValue={0} onChange={(v) => setAdjustment("saturation", v)} min={-100} max={100} step={1} disabled={selectedClip === null} disabledTitle="Select a clip on the timeline to adjust it" />
+              {/* Fix round 5: the adjust engine's other channels
+                  finally get sliders — Sepia, Hue, Blur — so every
+                  filter channel is tunable, not just the first three. */}
+              <ScrubField label="Sepia" value={adjustment.sepia ?? 0} defaultValue={0} onChange={(v) => setAdjustment("sepia", v)} min={0} max={100} step={1} suffix="%" disabled={selectedClip === null} disabledTitle="Select a clip on the timeline to adjust it" />
+              <ScrubField label="Hue" value={adjustment.hueRotate ?? 0} defaultValue={0} onChange={(v) => setAdjustment("hueRotate", v)} min={-180} max={180} step={1} suffix="°" disabled={selectedClip === null} disabledTitle="Select a clip on the timeline to adjust it" />
+              <ScrubField label="Blur" value={adjustment.blurPx ?? 0} defaultValue={0} onChange={(v) => setAdjustment("blurPx", v)} min={0} max={20} step={0.5} suffix="px" disabled={selectedClip === null} disabledTitle="Select a clip on the timeline to adjust it" />
+              {/* Fix round 5: Strength scales the applied preset
+                  (0% = no effect, 100% = full preset). Hand-tuned
+                  adjustments have no preset, so no slider — their
+                  channels above ARE the tuning. */}
+              {adjustEffect !== null && adjustStrength !== null && (
+                <SliderRow
+                  label="Strength"
+                  value={adjustStrength}
+                  min={0}
+                  max={100}
+                  ariaLabel="Effect strength"
+                  title={`${activeEffectPreset?.name ?? "Effect"} strength — scales the preset (0% = no effect)`}
+                  disabled={selectedClip === null}
+                  onChange={(value) => {
+                    if (selectedClip === null) return;
+                    const params = effectParamsWithStrength(adjustEffect, value);
+                    if (params === null) return;
+                    useProjectStore.getState().dispatch(
+                      updateEffectCommand(selectedClip.id, adjustEffect.id, params),
+                      { coalesceKey: `clip:${selectedClip.id}:effect:${adjustEffect.id}:strength` },
+                    );
+                  }}
+                />
+              )}
               <div className="border-t border-hairline pt-2">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-medium text-ink-secondary">3D LUT (.cube)</span>
@@ -901,26 +1027,52 @@ export default function Inspector({
                     No LUT on this clip. The LUT is stored in the project file, so it survives save/open.
                   </p>
                 ) : (
-                  <div className="flex items-center justify-between rounded-control border border-hairline bg-raised px-2 py-1">
-                    <span className="min-w-0 truncate text-[11px] text-ink-secondary">
-                      {(typeof lutEffect.params.lutName === "string" ? lutEffect.params.lutName : "LUT") +
-                        (typeof lutEffect.params.lutSize === "number" ? ` · ${lutEffect.params.lutSize}³` : "")}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (selectedClip === null) return;
-                        useProjectStore
-                          .getState()
-                          .dispatch(removeEffectCommand(selectedClip.id, lutEffect.id));
-                      }}
-                      aria-label="Remove LUT from clip"
-                      title="Remove LUT"
-                      className="shrink-0 rounded px-1 text-[11px] text-ink-secondary transition-colors duration-ui ease-out hover:bg-raised hover:text-danger focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
-                    >
-                      ✕
-                    </button>
-                  </div>
+                  <>
+                    <div className="flex items-center justify-between rounded-control border border-hairline bg-raised px-2 py-1">
+                      <span className="min-w-0 truncate text-[11px] text-ink-secondary">
+                        {(typeof lutEffect.params.lutName === "string" ? lutEffect.params.lutName : "LUT") +
+                          (typeof lutEffect.params.lutSize === "number" ? ` · ${lutEffect.params.lutSize}³` : "")}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (selectedClip === null) return;
+                          useProjectStore
+                            .getState()
+                            .dispatch(removeEffectCommand(selectedClip.id, lutEffect.id));
+                        }}
+                        aria-label="Remove LUT from clip"
+                        title="Remove LUT"
+                        className="shrink-0 rounded px-1 text-[11px] text-ink-secondary transition-colors duration-ui ease-out hover:bg-raised hover:text-danger focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
+                      >
+                        ✕
+                      </button>
+                    </div>
+                    {/* Fix round 5: LUT strength — the compositor
+                        blends the LUT pass over the plain frame by
+                        this amount (0% = no LUT, 100% = full LUT). */}
+                    <div className="pt-1">
+                      <SliderRow
+                        label="LUT strength"
+                        value={lutIntensityOfEffect(lutEffect)}
+                        min={0}
+                        max={100}
+                        ariaLabel="LUT strength"
+                        title="LUT strength — blends the LUT over the plain frame (0% = no LUT)"
+                        disabled={selectedClip === null}
+                        onChange={(value) => {
+                          if (selectedClip === null) return;
+                          useProjectStore.getState().dispatch(
+                            updateEffectCommand(selectedClip.id, lutEffect.id, {
+                              ...lutEffect.params,
+                              intensity: Math.round(value),
+                            }),
+                            { coalesceKey: `clip:${selectedClip.id}:lut:${lutEffect.id}:intensity` },
+                          );
+                        }}
+                      />
+                    </div>
+                  </>
                 )}
                 {lutError !== null && (
                   <p role="alert" className="pt-1 text-[11px] leading-relaxed text-danger">
@@ -935,6 +1087,51 @@ export default function Inspector({
             )}
             {showAnimationSection && (
             <Section title="Animation" id="inspector-animation" expanded={expanded.Animation === true} onToggle={() => toggleSection("Animation")}>
+              {/* Fix round 5: the animation preset on this clip —
+                  its name, its speed (re-times the keyframes), and
+                  a remove button — without opening the Effects tab.
+                  Whole-clip motions show their span instead of a
+                  speed control; Speed Ramp shows its ramp note. */}
+              {(appliedAnimation !== null || speedRampActive) && (
+                <div className="rounded-control border border-hairline bg-raised px-2 py-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="min-w-0 truncate text-xs text-ink">
+                      Applied: {appliedAnimation !== null ? appliedAnimation.preset.name : "Speed Ramp"}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={removeAppliedAnimation}
+                      aria-label={`Remove ${appliedAnimation !== null ? appliedAnimation.preset.name : "Speed Ramp"} animation`}
+                      title="Remove animation"
+                      className="shrink-0 rounded px-1 text-[11px] text-ink-secondary transition-colors duration-ui ease-out hover:bg-raised hover:text-danger focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
+                    >
+                      ✕
+                    </button>
+                  </div>
+                  {appliedAnimation !== null && appliedAnimation.preset.span !== "whole" ? (
+                    <label className="flex items-center gap-1.5 pt-1.5">
+                      <span className="text-xs text-ink-secondary">Speed</span>
+                      <select
+                        value={appliedAnimation.durationSec}
+                        onChange={(event) => retimeAppliedAnimation(Number(event.target.value))}
+                        aria-label="Applied animation duration"
+                        title="How fast the animation runs — changing it re-times the keyframes (Fast = 0.5 s, Normal = 1 s, Slow = 2 s)"
+                        className="h-7 rounded-control border border-hairline bg-workspace px-2 text-xs text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
+                      >
+                        <option value={0.5}>Fast · 0.5 s</option>
+                        <option value={1}>Normal · 1 s</option>
+                        <option value={2}>Slow · 2 s</option>
+                      </select>
+                    </label>
+                  ) : (
+                    <p className="pt-1 text-[11px] text-ink-disabled">
+                      {appliedAnimation !== null
+                        ? "Runs over the whole clip."
+                        : "Slow start (50%), fast finish (200%) — tune the points in the Speed section."}
+                    </p>
+                  )}
+                </div>
+              )}
               <label className="flex items-center gap-1.5">
                 <span className="w-14 shrink-0 truncate text-xs text-ink-secondary">Property</span>
                 <select
