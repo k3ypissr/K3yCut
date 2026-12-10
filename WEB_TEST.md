@@ -1335,6 +1335,94 @@ Screenshots: `docs/screenshots/fix6-speed-multiplier-1280x800.png`
 `docs/screenshots/fix6-multiplier-applied-1280x800.png`
 (preview mid-animation at 2× — 9 keyframe diamonds on the clip).
 
+## 22. Fix round 7 manual checklist (2026-12-10) — hardware-accelerated WebCodecs export + mobile pass
+
+The user said the old export was "a bit troublesome… my phone
+almost got crashed" and asked for the device's own CPU/GPU
+instead of the slow software path. Export is now **WebCodecs
+first, MediaRecorder as fallback**. Verified by
+`scripts/verify-fix7.mjs` (43/43 checks, zero page/console
+errors) and 557 Vitest tests.
+
+How it works: on export the app probes `VideoEncoder` /
+`AudioEncoder` with `isConfigSupported` — H.264 (`avc1.640028` /
+`avc1.4d0028`) first, then VP9, then VP8; AAC for MP4, Opus for
+WebM. It asks for hardware first (`prefer-hardware`) and, if
+that is rejected, probes again without a preference — the
+hardware probe returns `supported: false` when no hardware
+encoder exists instead of falling back to software, and
+configuring a software-only codec with `prefer-hardware` errors
+the encoder out, so the encoder is configured with
+`prefer-hardware` only when the hardware probe actually
+succeeded. Frames go from the compositor canvas as `VideoFrame`s
+with backpressure (encode waits while the queue holds > 8
+frames); audio is the existing offline mix through
+`AudioEncoder` in 1024-frame chunks. Chunks are merged in
+timestamp order into `mp4-muxer` (MP4) or `webm-muxer` (WebM)
+via `ArrayBufferTarget` — a streaming target that ignores the
+write position corrupts the file, because both muxers seek back
+to patch header fields at finalize time. The panel shows the
+path in use ("Device encoder found: VP9 + Opus → WEBM" in this
+browser; "Hardware H.264" on a phone) and the engine can be
+forced to Auto / Device encoder / Software (compatibility).
+Any failure of the device-encoder attempt — encoder error,
+muxer error — falls back once to the old MediaRecorder path;
+cancel never falls back. New **Draft 720p** preset
+(1280×720, 30 fps, 2.5 Mbps) is the default on low-memory
+devices (`navigator.deviceMemory` ≤ 4) and phone-sized
+viewports (≤ 480px), and the pre-flight check warns when the
+estimated file is over 150 MB.
+
+1. **Device encoder (this browser):** open Export. The panel
+   says "Device encoder found: VP9 + Opus → WEBM — the browser's
+   software encoder in this build (on most Android phones H.264
+   is hardware…)". Export a 3 s in/out range: progress shows
+   "Device encoder · 21% · 12.1 fps · ETA 6 s · 19/90 frames"
+   with a working Cancel. The done state reports Encoder
+   "VP9 · WebCodecs encoder (software)", duration 3.0 s (read
+   back), 90 frames rendered, audio included, ~4.4 s wall clock,
+   ~160 KB. The file is a real WebM: ffprobe reads
+   `matroska,webm vp9 1920x1080 opus duration=3s` and it plays in
+   a fresh page (currentTime advances past 1 s). Heap stayed
+   ~11 MB before and after the export.
+2. **Cancel:** start a full-timeline export, Cancel mid-run.
+   No file downloads and the panel returns to idle with the
+   Export button back.
+3. **Software fallback:** pick "Software (compatibility)".
+   The export runs through MediaRecorder, reports engine
+   `mediarecorder`, and the file plays.
+4. **Draft default on phones:** at 360×800 the Draft 720p
+   radio is checked by default, preset rows are 72px tall and
+   the Export button 44px tall.
+5. **Mobile shell:** at 360×800 the page has no horizontal
+   overflow (scrollWidth = 360). The menus and title bar wrap
+   onto extra rows — workspace tabs and the Export button stay
+   reachable and tappable. The timeline scrubs by touch
+   (playhead 0 → 7.5 s). The Inspector's Transform / Text /
+   Audio grids stack to one column so the field labels read
+   fully. The three-column editor is still cramped at this
+   width — the Inspector is ~110px wide, so its inputs are
+   small, and Media thumbnails show truncated names. That is
+   the desktop layout squeezed, not a redesign; a proper
+   phone layout is not part of this round.
+
+**Needs user test (his phone — not verifiable in the VM):**
+export a short clip (a few seconds) on his Android phone and
+check (a) the panel says "Hardware H.264" / the done state
+says MP4, (b) the export finishes noticeably faster than
+before, (c) the phone stays responsive during it, (d) the
+downloaded file plays with sound. The VM has no H.264 or AAC
+encoder, so the MP4 branch is phone-only.
+
+Screenshots: `docs/screenshots/fix7-export-1280x800.png`
+(export panel showing the device-encoder path),
+`docs/screenshots/fix7-export-done-1280x800.png` (done state:
+WEBM (VP9 + Opus), 3.0 s read back, 160.8 KB, 4.4 s),
+`docs/screenshots/fix7-export-mobile-360x800.png` (export
+panel at 360px, Draft selected),
+`docs/screenshots/fix7-shell-mobile-360x800.png` (main editor
+at 360px, wrapped header, stacked Inspector fields).
+
 ## What to paste back
 
 If anything fails, paste:

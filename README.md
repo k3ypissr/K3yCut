@@ -58,14 +58,21 @@ no telemetry, no paywalls, no install.
 - Live Canvas 2D compositor with blend modes, audio master clock, real audio
   (volume/pan, mute/solo per track), aspect switcher (16:9 / 9:16 / 1:1 / 4:5 /
   21:9) with blur or colour fill
-- Export to MP4 (YouTube 1080p / 4K / 9:16 presets, audio-only WAV), with
-  pre-flight checks, progress/cancel and read-back verification of the file
+- Export uses your device's own encoder (WebCodecs): H.264 / MP4 on
+  Android phones, VP9 / WebM where the browser has no H.264 — with a
+  software fallback, pre-flight checks, progress/cancel and read-back
+  verification of the file. YouTube 1080p / 4K / 9:16 presets, audio-only
+  WAV, and a light **Draft 720p** preset for phones (the default on
+  small screens and low-memory devices)
 
 **Workspaces & themes**
 - Five workspaces that actually do different things — Edit, Color, Audio,
   Captions, Effects — each sets its own Project tab and Inspector focus
 - Light theme is the default (dark is one click away in the title bar);
   Simple/Pro modes; every panel resizable, collapsible and maximizable
+- Usable on a phone: at 360px wide the menus and title bar wrap so every
+  control stays reachable, the export panel fits with thumb-sized preset
+  cards, and the Draft 720p preset is picked by default
 
 ## Run it locally
 
@@ -100,9 +107,14 @@ Settings → Keyboard shortcuts.
 
 ## Honest limits
 
-- Export is software-only (VP9 in the browser, ~12 fps encode on a slow
-  machine in our tests) — no NVENC/QSV/AMF, no H.264 in this browser.
-- WebM exports carry no duration metadata, so MP4 is the default.
+- Export uses the device's encoder when the browser offers one (H.264 on
+  most Android phones); where there is no hardware encoder it falls back
+  to the browser's software encoder, then to MediaRecorder. Hardware
+  H.264 export on a real phone has not been verified by us yet — see
+  `WEB_TEST.md` §22 for what to check.
+- WebM exports from the device encoder carry duration metadata; the old
+  MediaRecorder path still produces WebM without it, so MP4 stays the
+  default there.
 - The Glitch transition is disabled — it needs per-slice displacement the
   Canvas 2D compositor can't do (planned with a WebGL2 compositor).
 - AI models load from a CDN on first use (not bundled); Whisper tiny

@@ -25,6 +25,8 @@ entirely.
 | lucide-react | 0.525.x | ISC |
 | zustand | 5.x | MIT |
 | immer | 11.x | MIT |
+| mp4-muxer | 5.2.2 | MIT |
+| webm-muxer | 5.1.4 | MIT |
 | fast-check | 4.x | MIT |
 | playwright-core | 1.x | Apache-2.0 |
 | @fontsource/inter | 5.x | MIT (font files: OFL-1.1) |
@@ -65,9 +67,10 @@ cached by the browser.
 | onnx-community/whisper-tiny (Whisper tiny, quantized) | — (Hub, 2025-06-19) | MIT (OpenAI Whisper) |
 | Xenova/modnet (MODNet, quantized) | — (Hub, 2025-10-26) | Apache-2.0 |
 
-## Media (future steps)
+## Media (fix round 7 — WebCodecs export)
 
-FFmpeg is **not linked and not bundled as a native binary**. In the
-web-only build, media work arrives via WebCodecs and FFmpeg.wasm (a
-WebAssembly build of FFmpeg) in a later step. Its licenses (LGPL/GPL,
-depending on build) will be recorded here when it is added.
+FFmpeg is **not linked and not bundled as a native binary**. The
+web-only export muxes WebCodecs output with pure-JS muxers
+(`mp4-muxer` for MP4, `webm-muxer` for WebM — both MIT, listed
+above). FFmpeg.wasm is not used; if it is ever added, its
+licenses (LGPL/GPL, depending on build) will be recorded here.
