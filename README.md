@@ -250,8 +250,15 @@ files (3D LUTs up to 33³; the raw text is stored in the project so it
 survives save/open) and applies them per clip, and the **Effects**
 tab shows 12 default presets (Vivid, Faded, Black & White, Noir,
 Sepia, Vintage, Warm, Cool, High Contrast, Soft Focus, Matte,
-Vignette) plus the clip's effect stack and, for text clips, the
-animation presets. Preview and export use the same
+Vignette) plus the clip's effect stack and an **Animation** section
+with 16 CapCut-style clip-animation presets (Fade In/Out, Slide In
+×4, Zoom In/Out, Pop, Bounce, Spin In, Pulse, Float, Shake,
+Fly + Zoom, Spin + Fade — fix round 4): each one writes real
+Position/Scale/Rotation/Opacity keyframes as one undoable command,
+with a 0.5/1/2 s duration control for entrances and exits, and the
+keyframes then show as editable in the Inspector Animation section.
+Text clips also keep their entrance chips (Typewriter / Pop / Slide /
+Bounce) under "Text entrance". Preview and export use the same
 compositor path — verified by `scripts/verify-step10.mjs` (21/21
 checks): two opacity keyframes (100 → 20) visibly fade the frame in
 the preview, a real 2×2×2 red-inverting `.cube` changes the frame, a
@@ -359,7 +366,7 @@ block during a 4K import).
 | Error boundary + diagnostic log (Step 12) | Real: render errors show a fallback with Try again / Download diagnostic log / Reload app; the log (last 500 entries, local only) is downloadable from Settings → Diagnostics |
 | Accessibility (Step 12) | Real: arrow-key menus, skip link to the timeline, visible focus rings on every focusable element, WCAG 4.5:1 text contrast in both themes (asserted in `src/settings/contrast.test.ts`) |
 | Tool select (V/B/H/Z), snap (S), zoom (+/−), Shortcuts dialog (Ctrl+/ or ?) | Working shortcuts — and rebindable in Settings → Keyboard shortcuts since Step 12 |
-| Speed / reverse / freeze, Colour adjustments, keyframes, text, transitions, LUTs | Real (Step 10 + fix round 3): Inspector Speed / Color / Animation / Text sections + Project panel Text / Effects / Transitions / Filters-LUTs tabs; Dissolve, Wipe, Slide, Flash, Zoom Blur, Push, Cross Zoom, Iris, Fade to Black fully working, Glitch disabled with its reason; 12 default effect presets (Vivid, Faded, Black & White, Noir, Sepia, Vintage, Warm, Cool, High Contrast, Soft Focus, Matte, Vignette) |
+| Speed / reverse / freeze, Colour adjustments, keyframes, text, transitions, LUTs | Real (Step 10 + fix round 3 + fix round 4): Inspector Speed / Color / Animation / Text sections + Project panel Text / Effects / Transitions / Filters-LUTs tabs; Dissolve, Wipe, Slide, Flash, Zoom Blur, Push, Cross Zoom, Iris, Fade to Black fully working, Glitch disabled with its reason; 12 default effect presets (Vivid, Faded, Black & White, Noir, Sepia, Vintage, Warm, Cool, High Contrast, Soft Focus, Matte, Vignette); 16 clip-animation presets writing real Position/Scale/Rotation/Opacity keyframes (undoable, 0.5/1/2 s duration) |
 | Captions + local AI | Real (Step 11): Whisper auto-captions, DSP beat detection, experimental ONNX background removal, `.srt`/`.vtt` round-trip — see the Step 11 status at the top |
 | Everything else (stickers) | Disabled or shows an honest “Available in Step N” note |
 

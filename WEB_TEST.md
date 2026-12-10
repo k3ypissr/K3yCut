@@ -985,9 +985,10 @@ steps below are the same checks done by hand.
 
 ### 18.2 Effects tab — 12 default presets (CapCut-style starter set)
 
-Open the Effects tab with no clip selected: it shows a hint
-("Pick a clip on the timeline, then tap an effect to apply it")
-and 12 disabled tiles — not an empty panel. Select a clip
+Open the Effects tab with no clip selected: it shows 12 disabled
+tiles — not an empty panel. (The "Pick a clip on the timeline…"
+hint line above the grid was removed in fix round 4; the tiles
+carry the explanation as a hover tooltip instead.) Select a clip
 (e.g. click "Interview A" on V1) and the tiles enable.
 
 | Preset | What it does | Engine that renders it |
@@ -1065,10 +1066,125 @@ surfaced in the Effects tab:
    `src/creative/textPresets.ts`, rendered by the compositor).
    Click Typewriter — it highlights and the text animates in the
    preview.
-2. **Other clips:** the Animation section points to the Inspector
-   Animation area (keyframes: Position X/Y, Scale, Rotation,
+2. **Other clips:** the Animation section now has 16
+   clip-animation presets that write real keyframes (see §19.2);
+   the Inspector Animation area still shows those keyframes for
+   manual editing (keyframes: Position X/Y, Scale, Rotation,
    Opacity — `src/creative/keyframes.ts`), reached from the
-   Effects workspace or Pro mode. Keyframe behaviour is unchanged.
+   Effects workspace or Pro mode.
+
+## 19. Fix round 4 manual checklist (2026-12-10) — helper bars removed, clip animation presets
+
+Run `npm run build && node scripts/verify-fix4.mjs` for the automated
+version (33 checks + screenshots in `docs/screenshots/fix4-*.png`).
+The script measures real preview pixels, so it is the proof — the
+steps below are the same checks done by hand.
+
+### 19.1 Helper / description text bars removed
+
+The user said the bars under the tab row and in the Inspector were
+taking too much space and were not needed. They are deleted from
+the code (not hidden with CSS). The explanation each bar carried
+now lives in the tab button's hover tooltip (`title`), which costs
+zero vertical space.
+
+| Bar removed | Old height at 1280x800 |
+| --- | --- |
+| Transitions tab intro — "A transition blends the end of one clip into the start of the…" | 97px |
+| Effects tab intro — "Pick a clip on the timeline, then tap an effect to apply it." | 44px |
+| Effects tab Animation note for non-text clips (was a paragraph, now one short line) | — (condensed, not deleted) |
+| Filters/LUTs tab bottom paragraph — "LUTs are stored in the project file…" | 78px |
+| Media tab bottom paragraph — "6 sample items below — import your own media with Ctrl+I…" | 179px |
+| Inspector Effects workspace note — "Effects workspace — the Animation section below holds the keyframes…" | 71px |
+| Inspector Captions workspace note | 71px |
+
+**Space gained:** the Media tab's dropzone is flex-1, so its height
+stays 369px — but the media grid inside it grew from ~162px to
+362px tall (**+200px** of visible media). The Transitions/Effects/
+Filters tabs each gained their paragraph's height (97/44/78px) of
+scrollable room, and the Inspector gained 71px per workspace note.
+
+1. **Tab row still navigates:** click every Project tab (Media,
+   Audio, Text, Stickers, Effects, Transitions, Filters/LUTs) — each
+   one selects, and no description line appears under the row.
+   Hover a tab button — its tooltip carries the old description.
+2. **Inspector sections stay:** switch to the Effects workspace —
+   the Animation section is there, the note is not. Switch to the
+   Captions workspace — the Captions section is there, the note is
+   not.
+3. **Short empty states kept:** "Select a clip on the timeline to
+   edit its transform" (Inspector, nothing selected), "No effects
+   on this clip yet…" (Effects tab) and the per-tab empty states
+   are one short line each — they stay, because they are the only
+   thing shown when a panel is genuinely empty.
+
+### 19.2 Clip animation presets — CapCut-style motion, keyframes only
+
+No new animation engine was built. Each preset is a list of
+keyframe points on the channels the existing engine already
+animates (Position X/Y, Scale, Rotation, Opacity —
+`src/creative/keyframes.ts`), resolved to absolute times inside
+the clip by `src/creative/animationPresets.ts` and written by one
+undoable command (`replaceClipKeyframesCommand`). The motion then
+shows as editable keyframes in the Inspector Animation section —
+tweak the values there afterwards, or undo (Ctrl+Z) to remove it.
+The presets live in the Effects tab, under "Animation", below the
+effect presets.
+
+**Duration:** the "Motion" selector (0.5 / 1 / 2 s, default 1 s)
+sets how long entrance and exit presets run. Whole-clip presets
+(Pulse, Float, Shake) ignore it and loop over the full clip.
+
+| Preset | Motion | Keyframe channels written |
+| --- | --- | --- |
+| Fade In | Opacity 0 → 100 (entrance) | opacity |
+| Fade Out | Opacity 100 → 0 (exit, last seconds) | opacity |
+| Slide In Left | Position X −960 → 0 (entrance) | transform.x |
+| Slide In Right | Position X +960 → 0 (entrance) | transform.x |
+| Slide In Up | Position Y +540 → 0, from below (entrance) | transform.y |
+| Slide In Down | Position Y −540 → 0, from above (entrance) | transform.y |
+| Zoom In | Scale 60 → 100 (entrance) | transform.scale |
+| Zoom Out | Scale 150 → 100 (entrance) | transform.scale |
+| Pop | Scale 0 → 115 → 100 (entrance, 0.5 s default) | transform.scale |
+| Bounce | Position Y −240 → 0 → −60 → 0 (entrance) | transform.y |
+| Spin In | Rotation −180 → 0 + opacity 0 → 100 (entrance) | transform.rotation, opacity |
+| Pulse | Scale 100 → 110 → 100 → 110 → 100 (whole clip) | transform.scale |
+| Float | Position Y 0 → −30 → 0 → −30 → 0 (whole clip) | transform.y |
+| Shake | Position X 0 → −14 → 14 → −14 → 14 → 0 (whole clip) | transform.x |
+| Fly + Zoom | Slide In Left + Zoom In together (entrance) | transform.x, transform.scale |
+| Spin + Fade | Rotation −360 → 0 + opacity 0 → 100 (entrance) | transform.rotation, opacity |
+
+Slide distances are half the 1920×1080 canvas (960px / 540px), so
+a full-frame clip slides fully off-screen. Curves use the
+keyframe system's own easing (EaseOut entrances, Linear loops) —
+no new easing was added.
+
+1. **Apply:** select "Interview A" on V1, open the Effects tab,
+   scroll to Animation, click "Zoom In" — the tile highlights, and
+   scrubbing to 1.6 s (inside the 1 s entrance) shows the frame
+   visibly smaller than before (the automated check measures
+   MAD 9.91 at that instant).
+2. **Editable keyframes:** switch to the Effects workspace, open
+   the Inspector Animation section, pick "Scale" in the Property
+   dropdown — it reads "2 keyframes." at 0.00s and 1.00s. Change
+   a value in the row — the preview updates.
+3. **Toggle off / undo:** click the highlighted "Zoom In" tile
+   again — the keyframes are removed and the preview returns to
+   the un-animated frame. Or Ctrl+Z once — same result, one undo
+   step for the whole preset.
+4. **Duration:** set Motion to 2 s, click "Slide In Left" — the
+   Inspector Animation section, Property "Position X", reads
+   "2 keyframes." at 0.00s and 2.00s.
+5. **Text clips too:** select the "Title card" on T1 and click
+   "Fade In" — it writes 2 Opacity keyframes on the text clip
+   (the keyframe channels apply to text clips as well as video).
+   The old text-entrance chips (Typewriter / Pop / Slide /
+   Bounce) are still there under "Text entrance" for text clips.
+6. **Not listed on purpose:** no preset uses a channel the
+   keyframe engine cannot animate, and no preset fakes motion
+   (e.g. no blur-based or per-slice effects) — if it cannot be
+   expressed with Position/Scale/Rotation/Opacity keyframes, it
+   is not in the list.
 
 ## What to paste back
 
