@@ -353,7 +353,9 @@ describe("Editor shell (Step 2)", () => {
     ]);
 
     // The Inspector shows the applied preset with its new speed.
-    fireEvent.click(screen.getByRole("button", { name: "Animation" }));
+    // (Fix round 6: selecting a clip with an applied animation
+    // auto-expands the Animation section, so no header click is
+    // needed — and clicking it here would collapse it again.)
     expect(screen.getByText("Applied: Zoom In")).toBeInTheDocument();
     expect(screen.getByLabelText("Applied animation duration")).toHaveValue("2");
     // Undo returns the 1 s keyframes (and the Motion select still says 2 s).
@@ -366,6 +368,76 @@ describe("Editor shell (Step 2)", () => {
       { property: "transform.scale", timeUs: 0, value: 60, curve: "EaseOut" },
       { property: "transform.scale", timeUs: 1_000_000, value: 100, curve: "EaseOut" },
     ]);
+  });
+
+  it("fix round 6: speed multiplier re-times a whole-clip animation", () => {
+    render(<App />);
+
+    act(() => {
+      useProjectStore.getState().selectClip("clip-v1-1");
+    });
+    fireEvent.click(screen.getByRole("tab", { name: "Effects tab" }));
+    fireEvent.click(screen.getByTestId("trending-preset-beat-zoom"));
+    expect(screen.getByTestId("trending-preset-beat-zoom")).toHaveAttribute("aria-pressed", "true");
+
+    // The Motion duration does nothing for whole-clip motions: it
+    // is disabled while Beat Zoom is applied, with a tooltip
+    // pointing at the Inspector speed control.
+    const motion = screen.getByLabelText("Animation duration");
+    expect(motion).toBeDisabled();
+    expect(motion).toHaveAttribute(
+      "title",
+      "Whole-clip motions don't use a duration — change their speed with the Speed multiplier in the Inspector's Animation section.",
+    );
+
+    // Selecting the clip auto-expanded the Inspector Animation
+    // section, so the Applied row and its multiplier are visible.
+    expect(screen.getByText("Applied: Beat Zoom")).toBeInTheDocument();
+    const speed = screen.getByLabelText("Whole-clip animation speed") as HTMLSelectElement;
+    expect(speed.value).toBe("1");
+
+    // 1× -> 2×: the tile stays active and the keyframes re-tile
+    // (one pulse every 1.95 s over the 15.6 s clip).
+    fireEvent.change(speed, { target: { value: "2" } });
+    expect(screen.getByTestId("trending-preset-beat-zoom")).toHaveAttribute("aria-pressed", "true");
+    expect(
+      findClipLocation(useProjectStore.getState().project, "clip-v1-1")?.clip.keyframes,
+    ).toEqual([
+      { property: "transform.scale", timeUs: 0, value: 100, curve: "Linear" },
+      { property: "transform.scale", timeUs: 1_950_000, value: 125, curve: "Linear" },
+      { property: "transform.scale", timeUs: 3_900_000, value: 100, curve: "Linear" },
+      { property: "transform.scale", timeUs: 5_850_000, value: 125, curve: "Linear" },
+      { property: "transform.scale", timeUs: 7_800_000, value: 100, curve: "Linear" },
+      { property: "transform.scale", timeUs: 9_750_000, value: 125, curve: "Linear" },
+      { property: "transform.scale", timeUs: 11_700_000, value: 100, curve: "Linear" },
+      { property: "transform.scale", timeUs: 13_650_000, value: 125, curve: "Linear" },
+      { property: "transform.scale", timeUs: 15_600_000, value: 100, curve: "Linear" },
+    ]);
+
+    // Undo returns the 1× keyframes.
+    act(() => {
+      useProjectStore.getState().undo();
+    });
+    expect(
+      findClipLocation(useProjectStore.getState().project, "clip-v1-1")?.clip.keyframes,
+    ).toEqual([
+      { property: "transform.scale", timeUs: 0, value: 100, curve: "Linear" },
+      { property: "transform.scale", timeUs: 3_900_000, value: 125, curve: "Linear" },
+      { property: "transform.scale", timeUs: 7_800_000, value: 100, curve: "Linear" },
+      { property: "transform.scale", timeUs: 11_700_000, value: 125, curve: "Linear" },
+      { property: "transform.scale", timeUs: 15_600_000, value: 100, curve: "Linear" },
+    ]);
+
+    // Clicking the tile while it is active at 2× removes the
+    // animation (it does not re-apply 1× over it).
+    fireEvent.change(speed, { target: { value: "2" } });
+    fireEvent.click(screen.getByTestId("trending-preset-beat-zoom"));
+    expect(screen.getByTestId("trending-preset-beat-zoom")).toHaveAttribute("aria-pressed", "false");
+    expect(
+      findClipLocation(useProjectStore.getState().project, "clip-v1-1")?.clip.keyframes,
+    ).toEqual([]);
+    // And the Motion dropdown is enabled again with nothing applied.
+    expect(screen.getByLabelText("Animation duration")).not.toBeDisabled();
   });
 
   it("fix round 5: effect strength slider scales the applied preset", () => {
