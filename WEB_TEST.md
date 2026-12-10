@@ -1186,6 +1186,94 @@ no new easing was added.
    expressed with Position/Scale/Rotation/Opacity keyframes, it
    is not in the list.
 
+## 20. Fix round 5 manual checklist (2026-12-10) — Trending presets + customizable effects/filters
+
+Run `npm run build && node scripts/verify-fix5.mjs` for the automated
+version (24 checks + screenshots in `docs/screenshots/fix5-*.png`).
+The script measures real preview pixels, so it is the proof — the
+steps below are the same checks done by hand.
+
+### 20.1 Trending / Reels-style animation presets
+
+The user asked for TikTok / Douyin / Reels-style animation effects
+users can apply in one tap. The Effects tab Animation section now
+has a **Trending** group below the CapCut set: 10 keyframe presets
+plus Speed Ramp. Every keyframe preset is built only on the five
+channels the engine already animates (Position X/Y, Scale,
+Rotation, Opacity) — same machinery as fix round 4, so applying
+one writes real keyframes (undoable, click again to remove, and
+the keyframes show as editable in the Inspector Animation section).
+
+1. Select "Interview A" on V1, open the Effects tab, scroll the
+   Animation section down: the Trending group lists Beat Zoom,
+   Zoom Punch, Flash Pop, Hard Shake, Spin Pop, Slow Zoom, Wobble,
+   Slide + Fade, Spin Out, Swipe Up, Speed Ramp (11 tiles).
+2. Click **Beat Zoom**: the preview visibly pulses bigger at the
+   quarter points of the clip (MAD 10.11 at clip-local 3.9 s in
+   the automated check). Click it again: the frame returns exactly
+   (MAD 0.000).
+3. Click **Slow Zoom**: the frame slowly grows and drifts across
+   the clip (MAD 5.46 at the clip midpoint).
+4. Click **Speed Ramp**: the Inspector Speed section Rate reads
+   50% (slow start) and the frame at the clip midpoint changes
+   (MAD 4.12 — the source time shifts, so a different mock frame
+   shows). Click it again: back to 100%.
+
+Deliberately NOT included: Flash Cut (a white flash needs a
+per-clip flash overlay channel — the only flash in the app is the
+Flash *transition* between two clips); Mirror/Flip presets (the
+compositor has no mirror/flip primitive — the Video section's
+Mirror/Flip buttons are still honestly disabled); Glitch-style
+presets (per-slice displacement, same reason as the Glitch
+transition); Chromatic Aberration / Grain / Glow (no compositor
+pass for them). Two presets that share one channel in the same
+span overwrite each other (last applied wins) — e.g. Beat Zoom
+and Zoom In both write Scale at 0 s; re-timing preserves
+hand-made keyframes on the same channel that are not part of the
+re-timed preset.
+
+### 20.2 Customizable effects, animations, filters
+
+The user asked for speed, opacity and other tuning on the applied
+things. Home: the **Inspector** (Color section for effects and
+filters, Animation section for animation); the Effects tab Motion
+control re-times. Everything is undoable (Ctrl+Z) and stored in
+the project model, so save/open keeps the custom values.
+
+1. **Animation speed (re-time):** apply Zoom In (1 s), then
+   change the Motion control to 2 s. The Zoom In tile stays
+   active (it used to go inactive) and the Scale keyframes move
+   to 0.00 s and 2.00 s (Inspector Animation section). The
+   Inspector also shows an "Applied: Zoom In" row with its own
+   Speed control (Fast 0.5 s / Normal 1 s / Slow 2 s) and a
+   Remove button. Whole-clip motions (Pulse, Float, Shake, Beat
+   Zoom, …) ignore the duration — they loop over the full clip.
+2. **Effect strength:** apply Vivid, open the Color workspace:
+   the Color section shows Exposure 0, Contrast 12, Saturation
+   45 (Vivid's values) plus a **Strength** slider at 100%.
+   Drag it to 0%: the frame returns exactly to the no-effect
+   pixels (MAD 0.000); at 100% it differs visibly (MAD 16.74).
+   The Vivid tile stays active while tuned. Hand-tuned
+   adjustments (no preset) have no Strength slider — their
+   channel sliders ARE the tuning.
+3. **Filter channels:** the Color section now also has Sepia
+   (0–100%), Hue (−180–180°) and Blur (0–20 px) sliders, so all
+   six adjust channels are tunable. Hand-tuning any channel
+   turns a preset into a custom adjustment (the preset id drops,
+   so the Effects tab tile stops claiming the clip matches it).
+4. **LUT strength:** import a `.cube` LUT (Filters/LUTs tab or
+   Color section), then drag the **LUT strength** slider next to
+   it: 0% is the plain frame (no LUT pass at all), 100% the full
+   LUT, 50% a half blend (verified in Vitest: the compositor
+   records a `globalAlpha(0.5)` blend pass).
+5. **Opacity:** already tunable — the Video section Opacity field
+   (0–100%) and opacity keyframes (the Animation section's
+   Opacity property, and Fade In/Out, Flash Pop, Slide + Fade,
+   Swipe Up and Spin Out all write opacity keyframes).
+6. **Clip speed:** already tunable — the Speed section Rate
+   (1–800%), Reverse, Freeze, speed points; Speed Ramp is the
+   one-tap version of a ramp (50% → 200%).
+
 ## What to paste back
 
 If anything fails, paste:
