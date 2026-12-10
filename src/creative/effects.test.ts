@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import {
   ADJUST_SHADER_ID,
   EFFECT_PRESETS,
+  LUT_SHADER_ID,
   VIGNETTE_SHADER_ID,
   activePresetOnClip,
   adjustmentFilterString,
@@ -13,6 +14,7 @@ import {
   fullAdjustmentParams,
   hasAdjustment,
   isPresetActiveOnClip,
+  lutIntensityOfEffect,
   vignetteStrengthOf,
 } from "./effects";
 import { DEFAULT_TRANSFORM } from "../project/types";
@@ -172,5 +174,66 @@ describe("EFFECT_PRESETS (fix round 3)", () => {
     ];
     expect(vignetteStrengthOf(vignetteClip)).toBe(60);
     expect(activePresetOnClip(vignetteClip)?.id).toBe("vignette");
+  });
+
+  it("a preset stays active when its strength is tuned (fix round 5)", () => {
+    const vivid = EFFECT_PRESETS.find((p) => p.id === "vivid");
+    expect(vivid).not.toBeUndefined();
+    if (vivid === undefined) return;
+    // Applied with the preset id + a tuned strength: the scaled
+    // values no longer equal the base params, but the tile must
+    // still read as active.
+    const tuned = clipWithEffect({
+      exposure: 0,
+      contrast: 6,
+      saturation: 23,
+      sepia: 0,
+      hueRotate: 0,
+      blurPx: 0,
+      presetId: "vivid",
+      strength: 50,
+    });
+    expect(isPresetActiveOnClip(vivid, tuned)).toBe(true);
+    expect(activePresetOnClip(tuned)?.id).toBe("vivid");
+    // A different preset's id does not match.
+    const wrongId = clipWithEffect({
+      ...vivid.params,
+      presetId: "faded",
+      strength: 100,
+    });
+    expect(isPresetActiveOnClip(vivid, wrongId)).toBe(false);
+  });
+
+  it("reads LUT intensity, defaulting to 100 (fix round 5)", () => {
+    expect(lutIntensityOfEffect(null)).toBe(100);
+    expect(lutIntensityOfEffect(undefined)).toBe(100);
+    expect(
+      lutIntensityOfEffect({
+        id: "fx-l",
+        shaderId: LUT_SHADER_ID,
+        params: { lutName: "X", lutSize: 2, cubeText: "" },
+      }),
+    ).toBe(100);
+    expect(
+      lutIntensityOfEffect({
+        id: "fx-l",
+        shaderId: LUT_SHADER_ID,
+        params: { lutName: "X", lutSize: 2, cubeText: "", intensity: 40 },
+      }),
+    ).toBe(40);
+    expect(
+      lutIntensityOfEffect({
+        id: "fx-l",
+        shaderId: LUT_SHADER_ID,
+        params: { lutName: "X", lutSize: 2, cubeText: "", intensity: 150 },
+      }),
+    ).toBe(100);
+    expect(
+      lutIntensityOfEffect({
+        id: "fx-l",
+        shaderId: LUT_SHADER_ID,
+        params: { lutName: "X", lutSize: 2, cubeText: "", intensity: -5 },
+      }),
+    ).toBe(0);
   });
 });

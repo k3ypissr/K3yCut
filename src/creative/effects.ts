@@ -210,10 +210,33 @@ export function effectPresetById(id: string): EffectPreset | null {
 export function isPresetActiveOnClip(preset: EffectPreset, clip: Clip): boolean {
   const effect = clip.effects.find((e) => e.shaderId === preset.shaderId);
   if (effect === undefined) return false;
+  // Fix round 5: applied presets carry their id (and a strength)
+  // in the params, so a preset stays active when its strength is
+  // tuned below 100%. When a preset id is present it is
+  // authoritative — the exact-equality check below is only the
+  // fallback for effects applied before this change and hand-built
+  // ones (which carry no preset id).
+  const presetId = effect.params.presetId;
+  if (typeof presetId === "string") return presetId === preset.id;
   for (const [key, value] of Object.entries(preset.params)) {
     if (effect.params[key] !== value) return false;
   }
   return true;
+}
+
+/**
+ * Fix round 5: LUT strength 0..100 on a LUT effect (100 when none
+ * set). The compositor blends the LUT pass over the unprocessed
+ * frame by this amount — 0% is the plain frame, 100% the full LUT.
+ */
+export function lutIntensityOfEffect(
+  effect: ClipEffect | null | undefined,
+): number {
+  if (effect === null || effect === undefined) return 100;
+  const intensity = effect.params.intensity;
+  return typeof intensity === "number"
+    ? Math.min(100, Math.max(0, Math.round(intensity)))
+    : 100;
 }
 
 /** The preset currently active on a clip, if any (adjust presets checked first). */

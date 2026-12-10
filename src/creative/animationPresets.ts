@@ -284,6 +284,9 @@ export function resolveAnimationPresetKeyframes(
   );
 }
 
+/** The Motion duration options the UI offers (seconds). */
+export const ANIMATION_DURATIONS = [0.5, 1, 2] as const;
+
 /** True when the clip holds exactly this preset's keyframes
  * (same property, time and value) for the given duration. */
 export function isAnimationPresetActive(
@@ -302,6 +305,103 @@ export function isAnimationPresetActive(
       (k) => k.property === kf.property && k.timeUs === kf.timeUs && k.value === kf.value,
     ),
   );
+}
+
+/**
+ * Fix round 5: find an applied keyframe preset on a clip, trying
+ * each Motion duration (whole-clip presets ignore the duration).
+ * Returns the preset and the duration it is applied at, or null.
+ */
+export function findActiveAnimationPreset(
+  clip: Clip,
+  presets: AnimationPreset[],
+): { preset: AnimationPreset; durationSec: number } | null {
+  for (const preset of presets) {
+    if (preset.span === "whole") {
+      if (isAnimationPresetActive(preset, clip, preset.defaultDurationSec)) {
+        return { preset, durationSec: preset.defaultDurationSec };
+      }
+      continue;
+    }
+    const durations = [...new Set([preset.defaultDurationSec, ...ANIMATION_DURATIONS])];
+    for (const durationSec of durations) {
+      if (isAnimationPresetActive(preset, clip, durationSec)) {
+        return { preset, durationSec };
+      }
+    }
+  }
+  return null;
+}
+
+export interface RetimeResult {
+  properties: string[];
+  spanStartUs: number;
+  spanEndUs: number;
+  /** The re-timed keyframes PLUS any unrelated keyframes that were
+   * inside the span (hand-made ones, or another preset's on a
+   * different channel) — they survive the re-time untouched. */
+  keyframes: Keyframe[];
+}
+
+/**
+ * Fix round 5: re-time every entrance/exit preset active at
+ * `oldDurationSec` to `newDurationSec` — one payload for a single
+ * `replaceClipKeyframesCommand`, so the Motion duration control
+ * re-times the applied animation instead of only setting the
+ * default for the next apply. Returns null when nothing is active
+ * at the old duration, or when both durations resolve identically
+ * (a short clip clamps them to the same span).
+ */
+export function retimeActiveAnimationPresets(
+  clip: Clip,
+  presets: AnimationPreset[],
+  oldDurationSec: number,
+  newDurationSec: number,
+): RetimeResult | null {
+  if (oldDurationSec === newDurationSec) return null;
+  const active = presets.filter(
+    (p) => p.span !== "whole" && isAnimationPresetActive(p, clip, oldDurationSec),
+  );
+  if (active.length === 0) return null;
+  const prev = active.flatMap((p) =>
+    resolveAnimationPresetKeyframes(p, clip.timelineDurationUs, oldDurationSec),
+  );
+  const next = active.flatMap((p) =>
+    resolveAnimationPresetKeyframes(p, clip.timelineDurationUs, newDurationSec),
+  );
+  const same =
+    next.length === prev.length &&
+    next.every(
+      (kf, i) =>
+        kf.property === prev[i]?.property &&
+        kf.timeUs === prev[i]?.timeUs &&
+        kf.value === prev[i]?.value,
+    );
+  if (same) return null;
+  const properties = [...new Set([...prev, ...next].map((k) => k.property))];
+  const allTimes = [...prev, ...next].map((k) => k.timeUs);
+  const spanStartUs = Math.min(...allTimes);
+  const spanEndUs = Math.max(...allTimes);
+  // Keyframes in the span that are NOT part of the re-timed presets
+  // survive: hand-made ones, and other presets' keyframes on the
+  // same channels (e.g. a whole-clip Pulse's scale keyframe at 0s).
+  // Preset keyframes come last, so on a same-property/same-time
+  // collision the re-timed preset wins — matching what applying a
+  // preset already does.
+  const prevKeys = new Set(prev.map((k) => `${k.property}:${k.timeUs}`));
+  const preserved = clip.keyframes.filter(
+    (k) =>
+      properties.includes(k.property) &&
+      k.timeUs >= spanStartUs &&
+      k.timeUs <= spanEndUs &&
+      !prevKeys.has(`${k.property}:${k.timeUs}`),
+  );
+  return {
+    properties,
+    spanStartUs,
+    spanEndUs,
+    keyframes: [...preserved, ...next],
+  };
 }
 
 /** Validate the registry: every point must use a real keyframe

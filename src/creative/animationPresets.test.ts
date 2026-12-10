@@ -2,8 +2,10 @@ import { describe, expect, it } from "vitest";
 import {
   ANIMATION_PRESETS,
   animationPresetById,
+  findActiveAnimationPreset,
   isAnimationPresetActive,
   resolveAnimationPresetKeyframes,
+  retimeActiveAnimationPresets,
   validateAnimationPresets,
 } from "./animationPresets";
 import type { Clip } from "../project/types";
@@ -84,5 +86,87 @@ describe("animation presets (fix round 4)", () => {
       k.property === "transform.scale" && k.timeUs === 0 ? { ...k, value: 70 } : k,
     );
     expect(isAnimationPresetActive(preset, fakeClip(secondsToUs(5), tweaked), 1)).toBe(false);
+  });
+});
+
+describe("animation re-timing (fix round 5)", () => {
+  it("finds an applied preset and the duration it was applied at", () => {
+    const zoomIn = animationPresetById("zoom-in")!;
+    const kfs = resolveAnimationPresetKeyframes(zoomIn, secondsToUs(5), 2);
+    const found = findActiveAnimationPreset(fakeClip(secondsToUs(5), kfs), ANIMATION_PRESETS);
+    expect(found?.preset.id).toBe("zoom-in");
+    expect(found?.durationSec).toBe(2);
+    expect(findActiveAnimationPreset(fakeClip(secondsToUs(5)), ANIMATION_PRESETS)).toBeNull();
+    // Whole-clip presets report their default duration.
+    const pulse = animationPresetById("pulse")!;
+    const pulseKfs = resolveAnimationPresetKeyframes(pulse, secondsToUs(5), 1);
+    const pulseFound = findActiveAnimationPreset(
+      fakeClip(secondsToUs(5), pulseKfs),
+      ANIMATION_PRESETS,
+    );
+    expect(pulseFound?.preset.id).toBe("pulse");
+  });
+
+  it("re-times an applied preset to the new duration", () => {
+    const zoomIn = animationPresetById("zoom-in")!;
+    const clip = fakeClip(
+      secondsToUs(5),
+      resolveAnimationPresetKeyframes(zoomIn, secondsToUs(5), 1),
+    );
+    const retimed = retimeActiveAnimationPresets(clip, ANIMATION_PRESETS, 1, 2);
+    expect(retimed).not.toBeNull();
+    expect(retimed?.properties).toEqual(["transform.scale"]);
+    expect(retimed?.spanStartUs).toBe(0);
+    expect(retimed?.spanEndUs).toBe(2_000_000);
+    expect(retimed?.keyframes).toEqual([
+      { property: "transform.scale", timeUs: 0, value: 60, curve: "EaseOut" },
+      { property: "transform.scale", timeUs: 2_000_000, value: 100, curve: "EaseOut" },
+    ]);
+  });
+
+  it("returns null when nothing is active, or when both durations clamp the same", () => {
+    expect(
+      retimeActiveAnimationPresets(fakeClip(secondsToUs(5)), ANIMATION_PRESETS, 1, 2),
+    ).toBeNull();
+    expect(
+      retimeActiveAnimationPresets(fakeClip(secondsToUs(5)), ANIMATION_PRESETS, 1, 1),
+    ).toBeNull();
+    // A 0.4 s clip clamps both the 1 s and 2 s spans to the clip length.
+    const zoomIn = animationPresetById("zoom-in")!;
+    const short = fakeClip(
+      secondsToUs(0.4),
+      resolveAnimationPresetKeyframes(zoomIn, secondsToUs(0.4), 1),
+    );
+    expect(retimeActiveAnimationPresets(short, ANIMATION_PRESETS, 1, 2)).toBeNull();
+  });
+
+  it("preserves unrelated same-channel keyframes inside the span", () => {
+    const zoomIn = animationPresetById("zoom-in")!;
+    const clip = fakeClip(secondsToUs(5), [
+      ...resolveAnimationPresetKeyframes(zoomIn, secondsToUs(5), 1),
+      // A hand-made scale keyframe at 1.5 s — inside the NEW span,
+      // same channel: the span replace would delete it unless the
+      // re-time carries it over.
+      { property: "transform.scale", timeUs: 1_500_000, value: 90, curve: "Linear" },
+    ]);
+    const retimed = retimeActiveAnimationPresets(clip, ANIMATION_PRESETS, 1, 2);
+    expect(retimed).not.toBeNull();
+    expect(retimed?.keyframes).toContainEqual({
+      property: "transform.scale",
+      timeUs: 1_500_000,
+      value: 90,
+      curve: "Linear",
+    });
+    // A rotation keyframe in the span needs no carrying: the command
+    // only replaces the scale channel, so rotation is untouched.
+    const rotated = fakeClip(secondsToUs(5), [
+      ...resolveAnimationPresetKeyframes(zoomIn, secondsToUs(5), 1),
+      { property: "transform.rotation", timeUs: 500_000, value: 30, curve: "Linear" },
+    ]);
+    const retimedRotated = retimeActiveAnimationPresets(rotated, ANIMATION_PRESETS, 1, 2);
+    expect(retimedRotated?.properties).toEqual(["transform.scale"]);
+    expect(
+      retimedRotated?.keyframes.some((k) => k.property === "transform.rotation"),
+    ).toBe(false);
   });
 });
