@@ -283,6 +283,132 @@ describe("Editor shell (Step 2)", () => {
     expect(screen.getByTestId("animation-preset-zoom-in")).toHaveAttribute("aria-pressed", "true");
   });
 
+  it("fix round 5: trending presets apply keyframes and toggle off", () => {
+    render(<App />);
+
+    act(() => {
+      useProjectStore.getState().selectClip("clip-v1-1");
+    });
+    fireEvent.click(screen.getByRole("tab", { name: "Effects tab" }));
+    expect(screen.getByTestId("trending-preset-beat-zoom")).toBeInTheDocument();
+    expect(screen.getByTestId("trending-preset-ken-burns")).toBeInTheDocument();
+    expect(screen.getByTestId("trending-preset-speed-ramp")).toBeInTheDocument();
+
+    // Beat Zoom pulses scale over the whole 15.6 s clip.
+    fireEvent.click(screen.getByTestId("trending-preset-beat-zoom"));
+    expect(screen.getByTestId("trending-preset-beat-zoom")).toHaveAttribute("aria-pressed", "true");
+    expect(
+      findClipLocation(useProjectStore.getState().project, "clip-v1-1")?.clip.keyframes,
+    ).toEqual([
+      { property: "transform.scale", timeUs: 0, value: 100, curve: "Linear" },
+      { property: "transform.scale", timeUs: 3_900_000, value: 125, curve: "Linear" },
+      { property: "transform.scale", timeUs: 7_800_000, value: 100, curve: "Linear" },
+      { property: "transform.scale", timeUs: 11_700_000, value: 125, curve: "Linear" },
+      { property: "transform.scale", timeUs: 15_600_000, value: 100, curve: "Linear" },
+    ]);
+    fireEvent.click(screen.getByTestId("trending-preset-beat-zoom"));
+    expect(screen.getByTestId("trending-preset-beat-zoom")).toHaveAttribute("aria-pressed", "false");
+    expect(
+      findClipLocation(useProjectStore.getState().project, "clip-v1-1")?.clip.keyframes,
+    ).toEqual([]);
+
+    // Speed Ramp writes a speed curve (50% → 200%); toggling it
+    // off restores 100%, and undo brings the ramp back.
+    fireEvent.click(screen.getByTestId("trending-preset-speed-ramp"));
+    expect(screen.getByTestId("trending-preset-speed-ramp")).toHaveAttribute("aria-pressed", "true");
+    expect(
+      findClipLocation(useProjectStore.getState().project, "clip-v1-1")?.clip.speedCurve,
+    ).toEqual([
+      { timeUs: 0, rate: 50 },
+      { timeUs: 15_600_000, rate: 200 },
+    ]);
+    fireEvent.click(screen.getByTestId("trending-preset-speed-ramp"));
+    expect(
+      findClipLocation(useProjectStore.getState().project, "clip-v1-1")?.clip.speedCurve,
+    ).toEqual([{ timeUs: 0, rate: 100 }]);
+    act(() => {
+      useProjectStore.getState().undo();
+    });
+    expect(screen.getByTestId("trending-preset-speed-ramp")).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("fix round 5: changing the Motion duration re-times the applied animation", () => {
+    render(<App />);
+
+    act(() => {
+      useProjectStore.getState().selectClip("clip-v1-1");
+    });
+    fireEvent.click(screen.getByRole("tab", { name: "Effects tab" }));
+    fireEvent.click(screen.getByTestId("animation-preset-zoom-in"));
+    expect(screen.getByTestId("animation-preset-zoom-in")).toHaveAttribute("aria-pressed", "true");
+
+    // 1 s -> 2 s: the tile stays active and the keyframes move.
+    fireEvent.change(screen.getByLabelText("Animation duration"), { target: { value: "2" } });
+    expect(screen.getByTestId("animation-preset-zoom-in")).toHaveAttribute("aria-pressed", "true");
+    expect(
+      findClipLocation(useProjectStore.getState().project, "clip-v1-1")?.clip.keyframes,
+    ).toEqual([
+      { property: "transform.scale", timeUs: 0, value: 60, curve: "EaseOut" },
+      { property: "transform.scale", timeUs: 2_000_000, value: 100, curve: "EaseOut" },
+    ]);
+
+    // The Inspector shows the applied preset with its new speed.
+    fireEvent.click(screen.getByRole("button", { name: "Animation" }));
+    expect(screen.getByText("Applied: Zoom In")).toBeInTheDocument();
+    expect(screen.getByLabelText("Applied animation duration")).toHaveValue("2");
+    // Undo returns the 1 s keyframes (and the Motion select still says 2 s).
+    act(() => {
+      useProjectStore.getState().undo();
+    });
+    expect(
+      findClipLocation(useProjectStore.getState().project, "clip-v1-1")?.clip.keyframes,
+    ).toEqual([
+      { property: "transform.scale", timeUs: 0, value: 60, curve: "EaseOut" },
+      { property: "transform.scale", timeUs: 1_000_000, value: 100, curve: "EaseOut" },
+    ]);
+  });
+
+  it("fix round 5: effect strength slider scales the applied preset", () => {
+    render(<App />);
+
+    act(() => {
+      useProjectStore.getState().selectClip("clip-v1-1");
+    });
+    fireEvent.click(screen.getByRole("tab", { name: "Effects tab" }));
+    fireEvent.click(screen.getByTestId("effect-preset-soft-focus"));
+    expect(screen.getByTestId("effect-preset-soft-focus")).toHaveAttribute("aria-pressed", "true");
+
+    // The Strength slider lives in the Inspector Color section.
+    fireEvent.click(screen.getByRole("button", { name: "Color" }));
+    const slider = screen.getByLabelText("Effect strength") as HTMLInputElement;
+    expect(slider.value).toBe("100");
+    fireEvent.change(slider, { target: { value: "50" } });
+    const effect = findClipLocation(
+      useProjectStore.getState().project,
+      "clip-v1-1",
+    )?.clip.effects.find((e) => e.shaderId === "adjust");
+    expect(effect?.params).toEqual({
+      exposure: 0,
+      contrast: 0,
+      saturation: 0,
+      sepia: 0,
+      hueRotate: 0,
+      blurPx: 2,
+      presetId: "soft-focus",
+      strength: 50,
+    });
+    // The tile stays active at 50% strength, and undo restores 100%.
+    expect(screen.getByTestId("effect-preset-soft-focus")).toHaveAttribute("aria-pressed", "true");
+    act(() => {
+      useProjectStore.getState().undo();
+    });
+    expect(
+      findClipLocation(useProjectStore.getState().project, "clip-v1-1")?.clip.effects.find(
+        (e) => e.shaderId === "adjust",
+      )?.params.strength,
+    ).toBe(100);
+  });
+
   it("fix round 4: no workspace explainer notes in the Inspector", () => {
     render(<App />);
 
