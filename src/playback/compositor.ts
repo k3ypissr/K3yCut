@@ -37,6 +37,7 @@ import {
   VIGNETTE_SHADER_ID,
   adjustmentFilterString,
   adjustmentFromEffects,
+  lutIntensityOfEffect,
 } from "../creative/effects";
 import { getBgMask, BG_SEGMENT_SIZE, noteMaskApplied, requestBgMask } from "../ai/background";
 import { applyLutToImageData, parseCube } from "../creative/lut";
@@ -757,9 +758,15 @@ function lutForLayer(layer: FrameLayer): ParsedLut | null {
 
 /**
  * LUT-processed frame cache: one processed canvas per (clip, source
- * frame, LUT, size), so a LUT clip is not re-processed pixel by
- * pixel on every redraw — the same source frame maps to the same
- * pixels. Bounded to 16 entries (oldest dropped).
+ * frame, LUT, size, intensity), so a LUT clip is not re-processed
+ * pixel by pixel on every redraw — the same source frame maps to
+ * the same pixels. Bounded to 16 entries (oldest dropped).
+ *
+ * Fix round 5: LUT intensity. The LUT is applied to a temp copy of
+ * the frame and blended over the unprocessed frame by
+ * `intensity / 100` — 0% is the plain frame (no LUT pass at all),
+ * 100% the full LUT. The cache key carries the intensity so a
+ * slider move never serves a stale blend.
  */
 const lutFrameCache = new WeakMap<CanvasFactory, Map<string, HTMLCanvasElement>>();
 
@@ -779,7 +786,8 @@ function lutProcessedCanvas(
   const frameIndex = Math.floor((layer.sourceTimeUs * projectFps) / 1_000_000);
   const effect = layer.effects.find((e) => e.shaderId === LUT_SHADER_ID);
   const cubeText = typeof effect?.params.cubeText === "string" ? effect.params.cubeText : "";
-  const key = `${layer.clipId}:${frameIndex}:${hashText(cubeText)}:${tw}x${th}:${sourceKeySuffix}`;
+  const intensity = lutIntensityOfEffect(effect);
+  const key = `${layer.clipId}:${frameIndex}:${hashText(cubeText)}:${tw}x${th}:${sourceKeySuffix}:${intensity}`;
   let byKey = lutFrameCache.get(createCanvas);
   if (byKey === undefined) {
     byKey = new Map<string, HTMLCanvasElement>();
@@ -803,9 +811,28 @@ function lutProcessedCanvas(
       fps: projectFps,
     });
   }
-  const imageData = tctx.getImageData(0, 0, tw, th);
-  applyLutToImageData(imageData.data, lut);
-  tctx.putImageData(imageData, 0, 0);
+  if (intensity > 0) {
+    if (intensity >= 100) {
+      const imageData = tctx.getImageData(0, 0, tw, th);
+      applyLutToImageData(imageData.data, lut);
+      tctx.putImageData(imageData, 0, 0);
+    } else {
+      // Partial strength: LUT the frame on a temp canvas, then
+      // blend it over the unprocessed frame.
+      const lutCanvas = createCanvas(tw, th);
+      const lctx = lutCanvas.getContext("2d");
+      if (lctx !== null) {
+        lctx.drawImage(canvas, 0, 0);
+        const imageData = lctx.getImageData(0, 0, tw, th);
+        applyLutToImageData(imageData.data, lut);
+        lctx.putImageData(imageData, 0, 0);
+        tctx.save();
+        tctx.globalAlpha = intensity / 100;
+        tctx.drawImage(lutCanvas, 0, 0);
+        tctx.restore();
+      }
+    }
+  }
   if (byKey.size >= 16) {
     const oldest = byKey.keys().next().value;
     if (oldest !== undefined) byKey.delete(oldest);

@@ -545,6 +545,86 @@ describe("drawCompositedFrame (Step 10)", () => {
     expect(allOffCalls.some((c) => c === "putImageData")).toBe(true);
   });
 
+  it("LUT intensity 0 skips the LUT pass entirely (fix round 5)", () => {
+    const { ctx } = makeRecordingContext(960, 540);
+    const { factory, calls } = capturingFactory();
+    const cubeText = `LUT_3D_SIZE 2
+0.0 0.0 0.0
+1.0 0.0 0.0
+0.0 1.0 0.0
+1.0 1.0 0.0
+0.0 0.0 1.0
+1.0 0.0 1.0
+0.0 1.0 1.0
+1.0 1.0 1.0
+`;
+    const plan = {
+      timeUs: 0,
+      layers: [
+        mockLayer({
+          effects: [
+            {
+              id: "fx-lut",
+              shaderId: "lut",
+              params: { lutName: "Identity", lutSize: 2, cubeText, intensity: 0 },
+            },
+          ],
+        }),
+      ],
+      durationUs: 10_000_000,
+      hasVideo: true,
+      flashAlpha: 0,
+    };
+    drawCompositedFrame(ctx, plan, () => ({ kind: "mock" }), {
+      ...baseOptions,
+      createCanvas: factory,
+    });
+    // No LUT pass at all: no putImageData on any offscreen canvas.
+    const allOffCalls = calls.flat();
+    expect(allOffCalls.some((c) => c === "putImageData")).toBe(false);
+  });
+
+  it("LUT intensity 50 blends the LUT pass at half alpha (fix round 5)", () => {
+    const { ctx } = makeRecordingContext(960, 540);
+    const { factory, calls } = capturingFactory();
+    const cubeText = `LUT_3D_SIZE 2
+0.0 0.0 0.0
+1.0 0.0 0.0
+0.0 1.0 0.0
+1.0 1.0 0.0
+0.0 0.0 1.0
+1.0 0.0 1.0
+0.0 1.0 1.0
+1.0 1.0 1.0
+`;
+    const plan = {
+      timeUs: 0,
+      layers: [
+        mockLayer({
+          effects: [
+            {
+              id: "fx-lut",
+              shaderId: "lut",
+              params: { lutName: "Identity", lutSize: 2, cubeText, intensity: 50 },
+            },
+          ],
+        }),
+      ],
+      durationUs: 10_000_000,
+      hasVideo: true,
+      flashAlpha: 0,
+    };
+    drawCompositedFrame(ctx, plan, () => ({ kind: "mock" }), {
+      ...baseOptions,
+      createCanvas: factory,
+    });
+    const allOffCalls = calls.flat();
+    // The LUT is applied on a temp canvas (putImageData) and drawn
+    // over the plain frame at 50% alpha.
+    expect(allOffCalls.some((c) => c === "putImageData")).toBe(true);
+    expect(allOffCalls.some((c) => c === "globalAlpha(0.5)")).toBe(true);
+  });
+
   it("draws the white flash overlay for an active Flash transition", () => {
     const { ctx } = makeRecordingContext(960, 540);
     const { factory, calls } = capturingFactory();
