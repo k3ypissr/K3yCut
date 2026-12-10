@@ -36,9 +36,13 @@ no telemetry, no paywalls, no install.
 - Every applied effect, animation and filter is tunable: **Strength** sliders
   for effects (0% = untouched frame), **Sepia / Hue / Blur** sliders, **LUT
   strength**, animation **speed** (0.5 / 1 / 2 s — re-times the animation
-  already on the clip), clip **opacity** and **speed**. Everything you apply
-  writes real keyframes you can see and edit in the Inspector's Animation
-  section — nothing is a fake tile
+  already on the clip), clip **opacity** and **speed**. Whole-clip motions
+  (Beat Zoom, Hard Shake, Slow Zoom, Wobble, Pulse, Float, Shake) don't use
+  a duration — they get a **Speed multiplier** (0.5× / 1× / 2× / 3×) in the
+  Inspector's Animation section instead: loops repeat faster, Slow Zoom
+  finishes its drift earlier and holds the end frame, and the clip stays
+  the same length. Everything you apply writes real keyframes you can see
+  and edit in the Inspector's Animation section — nothing is a fake tile
 - Keyframes for position, scale, rotation and opacity, with a curve editor;
   speed / reverse / freeze; text clips with stroke, shadow, pill background
   and entrance presets (Typewriter, Pop, Slide, Bounce)

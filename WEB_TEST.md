@@ -1247,7 +1247,9 @@ the project model, so save/open keeps the custom values.
    Inspector also shows an "Applied: Zoom In" row with its own
    Speed control (Fast 0.5 s / Normal 1 s / Slow 2 s) and a
    Remove button. Whole-clip motions (Pulse, Float, Shake, Beat
-   Zoom, …) ignore the duration — they loop over the full clip.
+   Zoom, …) ignore the duration — they loop over the full clip;
+   since fix round 6 they get a Speed multiplier instead (see
+   §21).
 2. **Effect strength:** apply Vivid, open the Color workspace:
    the Color section shows Exposure 0, Contrast 12, Saturation
    45 (Vivid's values) plus a **Strength** slider at 100%.
@@ -1273,6 +1275,65 @@ the project model, so save/open keeps the custom values.
 6. **Clip speed:** already tunable — the Speed section Rate
    (1–800%), Reverse, Freeze, speed points; Speed Ramp is the
    one-tap version of a ramp (50% → 200%).
+
+## 21. Fix round 6 manual checklist (2026-12-10) — speed multiplier for whole-clip animations
+
+The user picked **Speed multiplier** (not Loops count, not
+leave-fixed) for the whole-clip presets. Whole-clip motions —
+Beat Zoom, Hard Shake, Slow Zoom, Wobble, Pulse, Float, Shake —
+run over the whole clip by design, so the Motion duration
+dropdown did nothing for them and the Inspector just said "Runs
+over the whole clip". They now get a **Speed** multiplier
+(0.5× / 1× / 2× / 3×) in the Inspector Animation section's
+"Applied:" row. Verified by `scripts/verify-fix6.mjs` (20/20
+checks, zero page/console errors) and 548 Vitest tests.
+
+How it works: a looping preset (its pattern ends where it
+started) tiles its pattern `multiplier` times across the clip —
+2× Beat Zoom pulses 4 times instead of 2. A drift (Slow Zoom —
+its pattern ends somewhere else) compresses to the first
+1/multiplier of the clip and then holds its end frame. 0.5×
+stretches the pattern to twice its length, so only its first
+half plays. The multiplier lives in the keyframes themselves —
+no extra stored field — so save/open keeps it, and detection
+tries multipliers highest-first (a 2× Slow Zoom clip also
+contains the 1× keyframes, so 1× must not be tried before 2×).
+A hand-made keyframe on the same channel does not break
+detection. One undoable command per change (Ctrl+Z restores).
+
+1. **Multiplier control:** select "Interview A", Effects tab,
+   apply Beat Zoom. The Inspector Animation section opens on its
+   own (selecting a clip with an applied animation expands it)
+   and shows "Applied: Beat Zoom" with a **Speed** select
+   (1× · Normal) and the note "Repeats the motion faster over
+   the whole clip — the clip stays the same length." The section
+   header also carries a "Beat Zoom · 1×" badge while collapsed.
+2. **It changes the frame:** at timeline 5.1 s (clip-local
+   3.9 s, where 1× is at 125% scale) the frame differs between
+   multipliers — 1× vs 2× MAD 8.97, 1× vs 0.5× MAD 5.14,
+   2× vs 0.5× MAD 5.63. Back to 1× restores the exact 1× frame
+   (MAD 0.000). The tile stays active at every multiplier.
+3. **Drift:** apply Slow Zoom, set 2×. The note reads "The
+   drift finishes earlier and holds the end frame". At timeline
+   9.0 s (clip-local 7.8 s) 1× is ~107.5% scale and 2× already
+   holds 115% — MAD 4.05. (Probe at 9.0 s, not later: the T1
+   Title card covers V1 from 10.8 s, so a later probe would see
+   the title card instead of the clip — the fix-3 trap.)
+4. **Motion dropdown:** while a whole-clip preset is applied
+   the Motion duration dropdown is disabled, with the tooltip
+   "Whole-clip motions don't use a duration — change their speed
+   with the Speed multiplier in the Inspector's Animation
+   section." Clicking the active tile at 2× removes the
+   animation (it does not re-apply 1× over it), and the dropdown
+   is enabled again. Entrance/exit presets are untouched: Zoom
+   In still re-times 1 s → 2 s via the Motion control.
+5. **Undo:** changing 1× → 2× is one undo step; Ctrl+Z
+   returns the exact 1× keyframes.
+
+Screenshots: `docs/screenshots/fix6-speed-multiplier-1280x800.png`
+(Inspector Applied row + badge at 1×),
+`docs/screenshots/fix6-multiplier-applied-1280x800.png`
+(preview mid-animation at 2× — 9 keyframe diamonds on the clip).
 
 ## What to paste back
 
