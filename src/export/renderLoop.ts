@@ -41,7 +41,11 @@ export function resolveExportRange(
 }
 
 /** Frame time of frame index k at `fps`, relative to `startUs`. */
-export function frameTimeUs(startUs: number, frameIndex: number, fps: number): number {
+export function frameTimeUs(
+  startUs: number,
+  frameIndex: number,
+  fps: number,
+): number {
   return startUs + Math.floor((frameIndex * 1_000_000) / fps);
 }
 
@@ -75,7 +79,8 @@ export function rangeHasVideo(project: Project, range: ExportRange): boolean {
     if (track.kind !== "Video" && track.kind !== "Text") continue;
     for (const clip of track.clips) {
       const endUs = clip.timelineStartUs + clip.timelineDurationUs;
-      if (clip.timelineStartUs < range.endUs && endUs > range.startUs) return true;
+      if (clip.timelineStartUs < range.endUs && endUs > range.startUs)
+        return true;
     }
   }
   return false;

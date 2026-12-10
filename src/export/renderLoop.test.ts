@@ -23,7 +23,14 @@ function projectWithClips(): Project {
       timelineDurationUs: 10_000_000,
       sourceInUs: 0,
       speedCurve: [],
-      transform: { x: 0, y: 0, scale: 100, rotation: 0, anchorX: 960, anchorY: 540 },
+      transform: {
+        x: 0,
+        y: 0,
+        scale: 100,
+        rotation: 0,
+        anchorX: 960,
+        anchorY: 540,
+      },
       opacity: 100,
       blendMode: "Normal",
       effects: [],
@@ -41,7 +48,14 @@ function projectWithClips(): Project {
       timelineDurationUs: 4_000_000,
       sourceInUs: 0,
       speedCurve: [],
-      transform: { x: 0, y: 0, scale: 100, rotation: 0, anchorX: 960, anchorY: 540 },
+      transform: {
+        x: 0,
+        y: 0,
+        scale: 100,
+        rotation: 0,
+        anchorX: 960,
+        anchorY: 540,
+      },
       opacity: 100,
       blendMode: "Normal",
       effects: [],
@@ -76,10 +90,12 @@ describe("resolveExportRange", () => {
 
   it("in/out range is honoured and clamped to the timeline", () => {
     const project = projectWithClips();
-    expect(resolveExportRange(project, "in-out", 1_000_000, 5_000_000)).toEqual({
-      startUs: 1_000_000,
-      endUs: 5_000_000,
-    });
+    expect(resolveExportRange(project, "in-out", 1_000_000, 5_000_000)).toEqual(
+      {
+        startUs: 1_000_000,
+        endUs: 5_000_000,
+      },
+    );
     expect(resolveExportRange(project, "in-out", 0, 99_000_000)).toEqual({
       startUs: 0,
       endUs: 10_000_000,
@@ -89,8 +105,12 @@ describe("resolveExportRange", () => {
   it("returns null for a missing or inverted in/out range", () => {
     const project = projectWithClips();
     expect(resolveExportRange(project, "in-out", null, 5_000_000)).toBeNull();
-    expect(resolveExportRange(project, "in-out", 5_000_000, 5_000_000)).toBeNull();
-    expect(resolveExportRange(project, "in-out", 6_000_000, 5_000_000)).toBeNull();
+    expect(
+      resolveExportRange(project, "in-out", 5_000_000, 5_000_000),
+    ).toBeNull();
+    expect(
+      resolveExportRange(project, "in-out", 6_000_000, 5_000_000),
+    ).toBeNull();
   });
 });
 
@@ -139,22 +159,31 @@ describe("range content", () => {
   it("rangeHasVideo is true inside the video clip, false after it", () => {
     const project = projectWithClips();
     expect(rangeHasVideo(project, { startUs: 0, endUs: 5_000_000 })).toBe(true);
-    expect(rangeHasVideo(project, { startUs: 11_000_000, endUs: 12_000_000 })).toBe(false);
+    expect(
+      rangeHasVideo(project, { startUs: 11_000_000, endUs: 12_000_000 }),
+    ).toBe(false);
   });
 
   it("rangeHasAudio follows the audible clips' span", () => {
     const project = projectWithClips();
     // The V1 video clip (0–10 s) carries audio too, so 0–1 s is audible.
     expect(rangeHasAudio(project, { startUs: 0, endUs: 1_000_000 })).toBe(true);
-    expect(rangeHasAudio(project, { startUs: 3_000_000, endUs: 4_000_000 })).toBe(true);
-    expect(rangeHasAudio(project, { startUs: 11_000_000, endUs: 12_000_000 })).toBe(false);
+    expect(
+      rangeHasAudio(project, { startUs: 3_000_000, endUs: 4_000_000 }),
+    ).toBe(true);
+    expect(
+      rangeHasAudio(project, { startUs: 11_000_000, endUs: 12_000_000 }),
+    ).toBe(false);
   });
 });
 
 describe("empty project", () => {
   it("has no frames and no range content", () => {
     const project = buildEmptyProject();
-    expect(resolveExportRange(project, "full", null, null)).toEqual({ startUs: 0, endUs: 0 });
+    expect(resolveExportRange(project, "full", null, null)).toEqual({
+      startUs: 0,
+      endUs: 0,
+    });
     expect(exportFrameCount({ startUs: 0, endUs: 0 }, 30)).toBe(0);
   });
 });

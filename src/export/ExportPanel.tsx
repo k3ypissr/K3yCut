@@ -29,16 +29,19 @@ import {
   videoBitrateFor,
 } from "./presets";
 import type { ExportPreset, ExportQuality } from "./presets";
+import {
+  deviceDefaults,
+  pickDefaultPresetId,
+  probeWebCodecsSupport,
+  webCodecsPairLabel,
+} from "./webcodecs";
+import type { WebCodecsSupport } from "./webcodecs";
 import { runPreflight } from "./preflight";
 import { resolveExportRange } from "./renderLoop";
 import { exportTotalFrames } from "./exporter";
 import type { ExportRangeKind } from "./renderLoop";
-import {
-  ExportCancelledError,
-  ExportJob,
-  renderCoverFrame,
-} from "./exporter";
-import type { ExportProgress, ExportResult } from "./exporter";
+import { ExportCancelledError, ExportJob, renderCoverFrame } from "./exporter";
+import type { ExportEngine, ExportProgress, ExportResult } from "./exporter";
 
 interface ExportPanelProps {
   open: boolean;
@@ -75,11 +78,16 @@ function downloadBlob(blob: Blob, fileName: string): void {
 }
 
 const SECTION_CLASS = "border-b border-hairline px-4 py-3";
-const LABEL_CLASS = "mb-1.5 block text-[11px] font-semibold uppercase tracking-wide text-ink-secondary";
+const LABEL_CLASS =
+  "mb-1.5 block text-[11px] font-semibold uppercase tracking-wide text-ink-secondary";
 const SELECT_CLASS =
   "h-8 w-full rounded-control border border-hairline bg-raised px-2 text-xs text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-50";
 
-export default function ExportPanel({ open, onClose, onToast }: ExportPanelProps) {
+export default function ExportPanel({
+  open,
+  onClose,
+  onToast,
+}: ExportPanelProps) {
   const project = useProjectStore((s) => s.project);
   const inUs = usePlaybackStore((s) => s.inUs);
   const outUs = usePlaybackStore((s) => s.outUs);
@@ -87,8 +95,29 @@ export default function ExportPanel({ open, onClose, onToast }: ExportPanelProps
   const fillMode = usePlaybackStore((s) => s.fillMode);
 
   const capabilities = useMemo(() => probeExportCapabilities(), []);
-  const [presetId, setPresetId] = useState("youtube-1080p");
-  const preset: ExportPreset = presetById(presetId) ?? EXPORT_PRESETS[0] ?? (presetById("youtube-1080p") as ExportPreset);
+  // Fix round 7: the device encoder (WebCodecs) is probed once
+  // when the panel mounts; the engine section shows what it found.
+  const [webCodecs, setWebCodecs] = useState<WebCodecsSupport | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    void probeWebCodecsSupport().then((support) => {
+      if (!cancelled) setWebCodecs(support);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+  // Low-memory / phone-narrow devices start on the light Draft
+  // preset (see webcodecs.ts) — a default, not a lock.
+  const [presetId, setPresetId] = useState(() => {
+    const { deviceMemory, viewportWidth } = deviceDefaults();
+    return pickDefaultPresetId(deviceMemory, viewportWidth);
+  });
+  const [engine, setEngine] = useState<ExportEngine>("auto");
+  const preset: ExportPreset =
+    presetById(presetId) ??
+    EXPORT_PRESETS[0] ??
+    (presetById("youtube-1080p") as ExportPreset);
   const [fps, setFps] = useState(preset.fps);
   const [quality, setQuality] = useState<ExportQuality>("medium");
   const [mimeType, setMimeType] = useState(
@@ -125,8 +154,9 @@ export default function ExportPanel({ open, onClose, onToast }: ExportPanelProps
         inUs,
         outUs,
         hasFile: (assetId) => hasImportedFile(assetId),
+        quality,
       }),
-    [project, preset, rangeKind, inUs, outUs],
+    [project, preset, rangeKind, inUs, outUs, quality],
   );
   const errors = preflight.filter((issue) => issue.level === "error");
   const warnings = preflight.filter((issue) => issue.level === "warning");
@@ -143,7 +173,12 @@ export default function ExportPanel({ open, onClose, onToast }: ExportPanelProps
 
   // Cover-frame preview: re-render (debounced) as the slider moves.
   useEffect(() => {
-    if (!open || !coverEnabled || preset.kind !== "video" || coverTimeUs === null) {
+    if (
+      !open ||
+      !coverEnabled ||
+      preset.kind !== "video" ||
+      coverTimeUs === null
+    ) {
       setCoverPreviewUrl(null);
       return;
     }
@@ -172,31 +207,35 @@ export default function ExportPanel({ open, onClose, onToast }: ExportPanelProps
     [coverPreviewUrl],
   );
 
-  const onPresetChange = useCallback(
-    (nextId: string) => {
-      const next = presetById(nextId);
-      if (next === undefined || !next.available) return;
-      setPresetId(nextId);
-      setFps(next.fps);
-      setStatus("idle");
-      setResult(null);
-      setError(null);
-    },
-    [],
-  );
+  const onPresetChange = useCallback((nextId: string) => {
+    const next = presetById(nextId);
+    if (next === undefined || !next.available) return;
+    setPresetId(nextId);
+    setFps(next.fps);
+    setStatus("idle");
+    setResult(null);
+    setError(null);
+  }, []);
 
   const runExport = useCallback(async () => {
     if (errors.length > 0) return;
-    const job = new ExportJob(project, {
-      preset,
-      fps,
-      quality,
-      mimeType,
-      rangeKind,
-      includeAudio: preset.kind === "audio-only" ? true : includeAudio,
-      fillMode,
-      coverTimeUs: preset.kind === "video" && coverEnabled ? coverTimeUs : null,
-    }, inUs, outUs);
+    const job = new ExportJob(
+      project,
+      {
+        preset,
+        fps,
+        quality,
+        mimeType,
+        engine,
+        rangeKind,
+        includeAudio: preset.kind === "audio-only" ? true : includeAudio,
+        fillMode,
+        coverTimeUs:
+          preset.kind === "video" && coverEnabled ? coverTimeUs : null,
+      },
+      inUs,
+      outUs,
+    );
     const controller = new AbortController();
     abortRef.current = controller;
     setStatus("running");
@@ -221,7 +260,23 @@ export default function ExportPanel({ open, onClose, onToast }: ExportPanelProps
     } finally {
       abortRef.current = null;
     }
-  }, [errors.length, project, preset, fps, quality, mimeType, rangeKind, includeAudio, fillMode, coverEnabled, coverTimeUs, inUs, outUs, onToast]);
+  }, [
+    errors.length,
+    project,
+    preset,
+    fps,
+    quality,
+    mimeType,
+    engine,
+    rangeKind,
+    includeAudio,
+    fillMode,
+    coverEnabled,
+    coverTimeUs,
+    inUs,
+    outUs,
+    onToast,
+  ]);
 
   const cancelExport = useCallback(() => {
     abortRef.current?.abort();
@@ -237,17 +292,37 @@ export default function ExportPanel({ open, onClose, onToast }: ExportPanelProps
         : `Full timeline · ${formatSeconds(durationUs / 1_000_000)}`;
   const estimatedSeconds = totalFrames > 0 ? totalFrames / fps : 0;
   const frameStepUs = Math.round(1_000_000 / fps);
+  // The engine that will actually run: Auto follows the WebCodecs
+  // probe (device encoder when a codec pair exists, software
+  // otherwise); the probe is still loading on first paint, so Auto
+  // is treated as "device encoder available" until proven otherwise.
+  const effectiveEngine: "webcodecs" | "software" =
+    engine === "software"
+      ? "software"
+      : engine === "webcodecs"
+        ? "webcodecs"
+        : webCodecs === null
+          ? "webcodecs"
+          : webCodecs.pair !== null
+            ? "webcodecs"
+            : "software";
   const exportDisabled =
     status === "running" ||
     errors.length > 0 ||
     (preset.kind !== "audio-only" && totalFrames === 0) ||
-    (preset.kind === "video" && mimeType === "");
+    (preset.kind === "video" &&
+      effectiveEngine === "software" &&
+      mimeType === "") ||
+    (preset.kind === "video" &&
+      engine === "webcodecs" &&
+      webCodecs !== null &&
+      webCodecs.pair === null);
 
   return (
     <aside
       data-testid="export-panel"
       aria-label="Export"
-      className="fixed bottom-0 right-0 top-20 z-50 flex w-[400px] flex-col overflow-y-auto border-l border-hairline bg-panel shadow-[-8px_0_32px_rgba(0,0,0,0.45)]"
+      className="fixed bottom-0 right-0 top-20 z-50 flex w-full max-w-[400px] flex-col overflow-y-auto border-l border-hairline bg-panel shadow-[-8px_0_32px_rgba(0,0,0,0.45)]"
     >
       <div className="flex shrink-0 items-center justify-between border-b border-hairline px-4 py-3">
         <h2 className="text-sm font-semibold">Export</h2>
@@ -277,10 +352,16 @@ export default function ExportPanel({ open, onClose, onToast }: ExportPanelProps
               </dd>
             </div>
             <div className="flex justify-between gap-3">
+              <dt className="text-ink-secondary">Encoder</dt>
+              <dd className="font-medium">{result.encoderLabel}</dd>
+            </div>
+            <div className="flex justify-between gap-3">
               <dt className="text-ink-secondary">Duration</dt>
               <dd className="font-medium">
                 {formatSeconds(result.durationUs / 1_000_000)}
-                {result.durationReadBack ? " (read back)" : " (expected — browser could not read it back)"}
+                {result.durationReadBack
+                  ? " (read back)"
+                  : " (expected — browser could not read it back)"}
               </dd>
             </div>
             <div className="flex justify-between gap-3">
@@ -298,18 +379,23 @@ export default function ExportPanel({ open, onClose, onToast }: ExportPanelProps
               <dt className="text-ink-secondary">Audio</dt>
               <dd className="font-medium">
                 {result.audioIncluded ? "Included" : "None in range"}
-                {result.audioSkipped.length > 0 ? ` (${result.audioSkipped.length} skipped)` : ""}
+                {result.audioSkipped.length > 0
+                  ? ` (${result.audioSkipped.length} skipped)`
+                  : ""}
               </dd>
             </div>
             <div className="flex justify-between gap-3">
               <dt className="text-ink-secondary">Time taken</dt>
-              <dd className="font-medium">{formatSeconds(result.elapsedMs / 1000)}</dd>
+              <dd className="font-medium">
+                {formatSeconds(result.elapsedMs / 1000)}
+              </dd>
             </div>
           </dl>
           {result.container === "webm" && (
             <p className="mt-3 text-[11px] leading-relaxed text-ink-secondary">
-              Delivered as WebM because this browser&apos;s MediaRecorder does not offer MP4
-              recording. The file plays in Chrome, Edge and Firefox.
+              {result.engine === "webcodecs"
+                ? "Delivered as WebM because this browser's device encoder does not offer H.264 / MP4 — on most Android phones the same export comes out as MP4. The file plays in Chrome, Edge and Firefox."
+                : "Delivered as WebM because this browser's MediaRecorder does not offer MP4 recording. The file plays in Chrome, Edge and Firefox."}
             </p>
           )}
           <div className="mt-4 flex flex-wrap gap-2">
@@ -325,7 +411,10 @@ export default function ExportPanel({ open, onClose, onToast }: ExportPanelProps
               <button
                 type="button"
                 onClick={() => {
-                  if (result.coverPng !== null && result.coverFileName !== null) {
+                  if (
+                    result.coverPng !== null &&
+                    result.coverFileName !== null
+                  ) {
                     downloadBlob(result.coverPng, result.coverFileName);
                   }
                 }}
@@ -353,7 +442,11 @@ export default function ExportPanel({ open, onClose, onToast }: ExportPanelProps
           {/* Presets */}
           <div className={SECTION_CLASS}>
             <span className={LABEL_CLASS}>Preset</span>
-            <div className="space-y-1.5" role="radiogroup" aria-label="Export preset">
+            <div
+              className="space-y-1.5"
+              role="radiogroup"
+              aria-label="Export preset"
+            >
               {EXPORT_PRESETS.map((item) => {
                 const active = item.id === presetId;
                 return (
@@ -364,26 +457,34 @@ export default function ExportPanel({ open, onClose, onToast }: ExportPanelProps
                     aria-checked={active}
                     disabled={!item.available || status === "running"}
                     onClick={() => onPresetChange(item.id)}
-                    title={item.available ? item.description : item.unavailableReason}
-                    className={`w-full rounded-control border px-3 py-2 text-left transition-colors duration-ui ease-out focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed ${
+                    title={
+                      item.available ? item.description : item.unavailableReason
+                    }
+                    className={`min-h-[44px] w-full rounded-control border px-3 py-2 text-left transition-colors duration-ui ease-out focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed ${
                       active
                         ? "border-accent/60 bg-accent/10"
                         : "border-hairline bg-raised hover:border-ink-disabled"
                     } ${item.available ? "" : "opacity-60"}`}
                   >
                     <span className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-semibold">{item.label}</span>
+                      <span className="text-xs font-semibold">
+                        {item.label}
+                      </span>
                       {item.kind === "video" && (
                         <span className="font-mono text-[11px] text-ink-secondary">
                           {item.width}×{item.height} · {item.fps} fps
                         </span>
                       )}
                       {item.kind === "audio-only" && (
-                        <span className="font-mono text-[11px] text-ink-secondary">WAV · 48 kHz</span>
+                        <span className="font-mono text-[11px] text-ink-secondary">
+                          WAV · 48 kHz
+                        </span>
                       )}
                     </span>
                     <span className="mt-0.5 block text-[11px] leading-relaxed text-ink-secondary">
-                      {item.available ? item.description : item.unavailableReason}
+                      {item.available
+                        ? item.description
+                        : item.unavailableReason}
                     </span>
                   </button>
                 );
@@ -391,20 +492,107 @@ export default function ExportPanel({ open, onClose, onToast }: ExportPanelProps
             </div>
           </div>
 
+          {/* Engine — device encoder (WebCodecs) vs software */}
+          {preset.kind === "video" && (
+            <div className={SECTION_CLASS}>
+              <span className={LABEL_CLASS}>Encoder</span>
+              <div
+                className="space-y-1.5"
+                role="radiogroup"
+                aria-label="Export encoder"
+              >
+                {(
+                  [
+                    {
+                      id: "auto",
+                      label: "Auto (recommended)",
+                      hint: "Device encoder when this browser offers one, software otherwise.",
+                    },
+                    {
+                      id: "webcodecs",
+                      label: "Device encoder",
+                      hint: "WebCodecs — your device's own H.264 / VP9 encoder. Lighter on phones.",
+                    },
+                    {
+                      id: "software",
+                      label: "Software (compatibility)",
+                      hint: "The old MediaRecorder path — software VP9, real-time.",
+                    },
+                  ] as const
+                ).map((item) => {
+                  const active = engine === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      disabled={status === "running"}
+                      onClick={() => setEngine(item.id)}
+                      title={item.hint}
+                      className={`min-h-[44px] w-full rounded-control border px-3 py-2 text-left transition-colors duration-ui ease-out focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed ${
+                        active
+                          ? "border-accent/60 bg-accent/10"
+                          : "border-hairline bg-raised hover:border-ink-disabled"
+                      }`}
+                    >
+                      <span className="block text-xs font-semibold">
+                        {item.label}
+                      </span>
+                      <span className="mt-0.5 block text-[11px] leading-relaxed text-ink-secondary">
+                        {item.hint}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+              <p
+                className="mt-1.5 text-[11px] leading-relaxed text-ink-secondary"
+                data-testid="export-engine-status"
+              >
+                {webCodecs === null
+                  ? "Checking what encoder this device offers…"
+                  : webCodecs.pair !== null
+                    ? webCodecs.pair.hardware
+                      ? `Device encoder found: ${webCodecsPairLabel(webCodecs.pair)} — this is the device's hardware encoder, so the export is faster and the phone stays responsive.`
+                      : `Device encoder found: ${webCodecsPairLabel(webCodecs.pair)} — the browser's software encoder in this build (on most Android phones H.264 is hardware, so the same export is lighter there).`
+                    : "No device encoder on this browser — the export will use the software path."}
+              </p>
+              {engine === "webcodecs" &&
+                webCodecs !== null &&
+                webCodecs.pair === null && (
+                  <p
+                    className="mt-1 text-xs leading-relaxed text-danger"
+                    data-testid="export-engine-error"
+                  >
+                    Device encoder is not available here — pick Auto or
+                    Software.
+                  </p>
+                )}
+            </div>
+          )}
+
           {/* Options */}
           <div className={SECTION_CLASS}>
             <span className={LABEL_CLASS}>Options</span>
             {preset.kind === "video" && (
               <div className="space-y-2.5">
                 <div>
-                  <label className="mb-1 block text-xs text-ink-secondary" htmlFor="export-codec">
-                    Codec / container
+                  <label
+                    className="mb-1 block text-xs text-ink-secondary"
+                    htmlFor="export-codec"
+                  >
+                    Codec / container (software export)
                   </label>
                   <select
                     id="export-codec"
                     data-testid="export-codec"
                     value={mimeType}
-                    disabled={status === "running" || capabilities.supportedMimeTypes.length === 0}
+                    disabled={
+                      status === "running" ||
+                      capabilities.supportedMimeTypes.length === 0 ||
+                      effectiveEngine === "webcodecs"
+                    }
                     onChange={(event) => setMimeType(event.target.value)}
                     className={SELECT_CLASS}
                   >
@@ -415,13 +603,17 @@ export default function ExportPanel({ open, onClose, onToast }: ExportPanelProps
                     ))}
                   </select>
                   <p className="mt-1 text-[11px] leading-relaxed text-ink-secondary">
-                    What the browser records is what you get — MP4 only when this browser offers
-                    it; otherwise WebM. The result panel names the format actually delivered.
+                    {effectiveEngine === "webcodecs"
+                      ? "The device encoder picks its own codec — see the Encoder section above. This list only applies to the software path."
+                      : "What the browser records is what you get — MP4 only when this browser offers it; otherwise WebM. The result panel names the format actually delivered."}
                   </p>
                 </div>
                 <div className="grid grid-cols-2 gap-2">
                   <div>
-                    <label className="mb-1 block text-xs text-ink-secondary" htmlFor="export-fps">
+                    <label
+                      className="mb-1 block text-xs text-ink-secondary"
+                      htmlFor="export-fps"
+                    >
                       Frame rate
                     </label>
                     <select
@@ -440,7 +632,10 @@ export default function ExportPanel({ open, onClose, onToast }: ExportPanelProps
                     </select>
                   </div>
                   <div>
-                    <label className="mb-1 block text-xs text-ink-secondary" htmlFor="export-quality">
+                    <label
+                      className="mb-1 block text-xs text-ink-secondary"
+                      htmlFor="export-quality"
+                    >
                       Quality
                     </label>
                     <select
@@ -448,12 +643,30 @@ export default function ExportPanel({ open, onClose, onToast }: ExportPanelProps
                       data-testid="export-quality"
                       value={quality}
                       disabled={status === "running"}
-                      onChange={(event) => setQuality(event.target.value as ExportQuality)}
+                      onChange={(event) =>
+                        setQuality(event.target.value as ExportQuality)
+                      }
                       className={SELECT_CLASS}
                     >
-                      <option value="low">Low ({Math.round(videoBitrateFor(preset, "low") / 1_000_000)} Mbps)</option>
-                      <option value="medium">Medium ({Math.round(videoBitrateFor(preset, "medium") / 1_000_000)} Mbps)</option>
-                      <option value="high">High ({Math.round(videoBitrateFor(preset, "high") / 1_000_000)} Mbps)</option>
+                      <option value="low">
+                        Low (
+                        {Math.round(videoBitrateFor(preset, "low") / 1_000_000)}{" "}
+                        Mbps)
+                      </option>
+                      <option value="medium">
+                        Medium (
+                        {Math.round(
+                          videoBitrateFor(preset, "medium") / 1_000_000,
+                        )}{" "}
+                        Mbps)
+                      </option>
+                      <option value="high">
+                        High (
+                        {Math.round(
+                          videoBitrateFor(preset, "high") / 1_000_000,
+                        )}{" "}
+                        Mbps)
+                      </option>
                     </select>
                   </div>
                 </div>
@@ -465,22 +678,31 @@ export default function ExportPanel({ open, onClose, onToast }: ExportPanelProps
                     onChange={(event) => setIncludeAudio(event.target.checked)}
                     className="h-3.5 w-3.5 accent-[#00D4FF]"
                   />
-                  Include audio (offline mix, {preset.audioBitsPerSecond / 1000} kbps)
+                  Include audio (offline mix, {preset.audioBitsPerSecond / 1000}{" "}
+                  kbps)
                 </label>
               </div>
             )}
             {preset.kind === "audio-only" && (
               <p className="text-xs leading-relaxed text-ink-secondary">
-                Exports the timeline mix as 16-bit PCM WAV (48 kHz stereo) — no video, no
-                MediaRecorder. The mix is rendered offline first, so it is faster than real time.
+                Exports the timeline mix as 16-bit PCM WAV (48 kHz stereo) — no
+                video, no MediaRecorder. The mix is rendered offline first, so
+                it is faster than real time.
               </p>
             )}
 
             <div className="mt-2.5">
-              <span className="mb-1 block text-xs text-ink-secondary">Range</span>
-              <div className="flex gap-2" role="radiogroup" aria-label="Export range">
+              <span className="mb-1 block text-xs text-ink-secondary">
+                Range
+              </span>
+              <div
+                className="flex gap-2"
+                role="radiogroup"
+                aria-label="Export range"
+              >
                 {(["full", "in-out"] as const).map((kind) => {
-                  const disabled = kind === "in-out" && (inUs === null || outUs === null);
+                  const disabled =
+                    kind === "in-out" && (inUs === null || outUs === null);
                   return (
                     <button
                       key={kind}
@@ -507,10 +729,17 @@ export default function ExportPanel({ open, onClose, onToast }: ExportPanelProps
                   );
                 })}
               </div>
-              <p className="mt-1 text-[11px] text-ink-secondary" data-testid="export-range-summary">
+              <p
+                className="mt-1 text-[11px] text-ink-secondary"
+                data-testid="export-range-summary"
+              >
                 {rangeLabel}
                 {totalFrames > 0 && preset.kind === "video" && (
-                  <> · {totalFrames} frames · ~{formatSeconds(estimatedSeconds)} to render</>
+                  <>
+                    {" "}
+                    · {totalFrames} frames · ~{formatSeconds(estimatedSeconds)}{" "}
+                    to render
+                  </>
                 )}
               </p>
             </div>
@@ -527,7 +756,9 @@ export default function ExportPanel({ open, onClose, onToast }: ExportPanelProps
                   onChange={(event) => setCoverEnabled(event.target.checked)}
                   className="h-3.5 w-3.5 accent-[#00D4FF]"
                 />
-                <span className="font-semibold">Cover frame (PNG, downloaded separately)</span>
+                <span className="font-semibold">
+                  Cover frame (PNG, downloaded separately)
+                </span>
               </label>
               {coverEnabled && range !== null && (
                 <div className="mt-2.5">
@@ -551,16 +782,25 @@ export default function ExportPanel({ open, onClose, onToast }: ExportPanelProps
                     aria-label="Cover frame time"
                     data-testid="cover-slider"
                     min={range.startUs / 1_000_000}
-                    max={Math.max(range.startUs / 1_000_000, (range.endUs - frameStepUs) / 1_000_000)}
+                    max={Math.max(
+                      range.startUs / 1_000_000,
+                      (range.endUs - frameStepUs) / 1_000_000,
+                    )}
                     step={1 / fps}
                     value={(coverTimeUs ?? range.startUs) / 1_000_000}
                     disabled={status === "running"}
-                    onChange={(event) => setCoverTimeUs(Math.round(Number(event.target.value) * 1_000_000))}
+                    onChange={(event) =>
+                      setCoverTimeUs(
+                        Math.round(Number(event.target.value) * 1_000_000),
+                      )
+                    }
                     className="w-full accent-[#00D4FF]"
                   />
                   <div className="mt-1 flex items-center justify-between">
                     <span className="font-mono text-[11px] text-ink-secondary">
-                      {formatSeconds((coverTimeUs ?? range.startUs) / 1_000_000)}
+                      {formatSeconds(
+                        (coverTimeUs ?? range.startUs) / 1_000_000,
+                      )}
                     </span>
                     <button
                       type="button"
@@ -580,32 +820,47 @@ export default function ExportPanel({ open, onClose, onToast }: ExportPanelProps
           <div className={SECTION_CLASS}>
             <span className={LABEL_CLASS}>Pre-flight</span>
             {errors.length === 0 && warnings.length === 0 && (
-              <p className="text-xs text-success" data-testid="export-preflight-ok">
-                Ready — {preset.kind === "audio-only" ? "mix" : `${totalFrames} frames`} to export.
+              <p
+                className="text-xs text-success"
+                data-testid="export-preflight-ok"
+              >
+                Ready —{" "}
+                {preset.kind === "audio-only" ? "mix" : `${totalFrames} frames`}{" "}
+                to export.
               </p>
             )}
             <ul className="space-y-1">
               {errors.map((issue) => (
-                <li key={issue.message} className="text-xs leading-relaxed text-danger" data-testid="export-preflight-error">
+                <li
+                  key={issue.message}
+                  className="text-xs leading-relaxed text-danger"
+                  data-testid="export-preflight-error"
+                >
                   {issue.message}
                 </li>
               ))}
               {warnings.map((issue) => (
-                <li key={issue.message} className="text-xs leading-relaxed text-warning">
+                <li
+                  key={issue.message}
+                  className="text-xs leading-relaxed text-warning"
+                >
                   {issue.message}
                 </li>
               ))}
             </ul>
             {!capabilities.mediaRecorder && preset.kind === "video" && (
               <p className="mt-1 text-xs leading-relaxed text-danger">
-                This browser has no MediaRecorder — video export is not possible here.
+                This browser has no MediaRecorder — video export is not possible
+                here.
               </p>
             )}
-            {preset.kind === "video" && capabilities.supportedMimeTypes.length === 0 && capabilities.mediaRecorder && (
-              <p className="mt-1 text-xs leading-relaxed text-danger">
-                MediaRecorder exists but accepts none of the tried formats.
-              </p>
-            )}
+            {preset.kind === "video" &&
+              capabilities.supportedMimeTypes.length === 0 &&
+              capabilities.mediaRecorder && (
+                <p className="mt-1 text-xs leading-relaxed text-danger">
+                  MediaRecorder exists but accepts none of the tried formats.
+                </p>
+              )}
           </div>
 
           {/* Progress / error */}
@@ -628,12 +883,12 @@ export default function ExportPanel({ open, onClose, onToast }: ExportPanelProps
                   ? "Mixing audio…"
                   : progress.status === "verifying"
                     ? "Verifying the exported file…"
-                    : `${progress.percent}% · ${progress.fps} fps · ETA ${formatEta(progress.etaMs)} · ${progress.framesRendered}/${progress.totalFrames} frames`}
+                    : `${effectiveEngine === "webcodecs" ? "Device encoder" : "Software"} · ${progress.percent}% · ${progress.fps} fps · ETA ${formatEta(progress.etaMs)} · ${progress.framesRendered}/${progress.totalFrames} frames`}
               </p>
               <button
                 type="button"
                 onClick={cancelExport}
-                className="mt-2 inline-flex h-8 items-center rounded-control border border-danger/50 bg-danger/10 px-3 text-xs font-medium text-danger transition-colors duration-ui ease-out hover:bg-danger/20 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
+                className="mt-2 inline-flex min-h-[44px] items-center rounded-control border border-danger/50 bg-danger/10 px-3 text-xs font-medium text-danger transition-colors duration-ui ease-out hover:bg-danger/20 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
               >
                 Cancel export
               </button>
@@ -672,14 +927,16 @@ export default function ExportPanel({ open, onClose, onToast }: ExportPanelProps
                       ? "Render the mix to WAV"
                       : "Export the video"
                 }
-                className="inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-control bg-accent px-3 text-xs font-semibold text-onaccent transition-colors duration-ui ease-out hover:opacity-90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-50"
+                className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-control bg-accent px-3 text-xs font-semibold text-onaccent transition-colors duration-ui ease-out hover:opacity-90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <Download className="h-3.5 w-3.5" aria-hidden="true" />
                 {status === "running" ? "Exporting…" : `Export ${preset.label}`}
               </button>
               <p className="mt-2 text-[11px] leading-relaxed text-ink-secondary">
                 {preset.kind === "video"
-                  ? "Software-only export, rendered in real time in this browser — no hardware encoder, no watermark."
+                  ? effectiveEngine === "webcodecs"
+                    ? "Device encoder (WebCodecs) — the export uses your device's own encoder when available, with a bounded queue so memory stays in check. If the encoder fails, the export falls back to software recording."
+                    : "Software export (MediaRecorder), rendered in real time in this browser — no hardware encoder, no watermark."
                   : "The WAV is rendered offline and downloads when the mix is ready."}
               </p>
             </div>

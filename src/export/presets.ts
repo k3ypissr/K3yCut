@@ -38,6 +38,19 @@ export interface ExportPreset {
 
 export const EXPORT_PRESETS: ExportPreset[] = [
   {
+    id: "draft-720p",
+    label: "Draft 720p",
+    description:
+      "1280×720, 30 fps — light on phones: hardware encode, small file, fast export. Pick this first on a phone.",
+    kind: "video",
+    width: 1280,
+    height: 720,
+    fps: 30,
+    videoBitsPerSecond: 2_500_000,
+    audioBitsPerSecond: 128_000,
+    available: true,
+  },
+  {
     id: "youtube-1080p",
     label: "YouTube 1080p",
     description: "1920×1080, 30 fps — the default share-ready export.",
@@ -52,7 +65,8 @@ export const EXPORT_PRESETS: ExportPreset[] = [
   {
     id: "youtube-4k",
     label: "YouTube 4K",
-    description: "3840×2160, 30 fps — large files, software-encoded.",
+    description:
+      "3840×2160, 30 fps — large files; heavy on phones, prefer Draft 720p there.",
     kind: "video",
     width: 3840,
     height: 2160,
@@ -116,7 +130,10 @@ export const QUALITY_MULTIPLIERS: Record<ExportQuality, number> = {
 export const EXPORT_FPS_OPTIONS = [24, 25, 30, 60] as const;
 
 /** Video bitrate for a preset at a quality level. */
-export function videoBitrateFor(preset: ExportPreset, quality: ExportQuality): number {
+export function videoBitrateFor(
+  preset: ExportPreset,
+  quality: ExportQuality,
+): number {
   return Math.round(preset.videoBitsPerSecond * QUALITY_MULTIPLIERS[quality]);
 }
 
@@ -127,8 +144,8 @@ export function videoBitrateFor(preset: ExportPreset, quality: ExportQuality): n
 export const MIME_TYPE_CANDIDATES = [
   'video/mp4;codecs="avc1.640028,mp4a.40.2"',
   "video/mp4",
-  'video/webm;codecs=vp9,opus',
-  'video/webm;codecs=vp8,opus',
+  "video/webm;codecs=vp9,opus",
+  "video/webm;codecs=vp8,opus",
   "video/webm",
 ] as const;
 
@@ -167,7 +184,9 @@ export function pickMimeType(
 }
 
 /** Probe the real browser (or an injected probe, for tests). */
-export function probeExportCapabilities(probe: CapabilityProbe = {}): ExportCapabilities {
+export function probeExportCapabilities(
+  probe: CapabilityProbe = {},
+): ExportCapabilities {
   const hasMediaRecorder =
     probe.hasMediaRecorder ??
     (typeof window !== "undefined" &&
@@ -201,8 +220,8 @@ export function probeExportCapabilities(probe: CapabilityProbe = {}): ExportCapa
     webCodecsVideoEncoder:
       probe.hasVideoEncoder ??
       (typeof window !== "undefined" &&
-        typeof (window as unknown as { VideoEncoder?: unknown }).VideoEncoder ===
-          "function"),
+        typeof (window as unknown as { VideoEncoder?: unknown })
+          .VideoEncoder === "function"),
     supportedMimeTypes,
   };
 }
@@ -213,7 +232,9 @@ export function containerForMimeType(mimeType: string): "mp4" | "webm" {
 }
 
 /** File extension for a container. */
-export function extensionForContainer(container: "mp4" | "webm" | "wav"): string {
+export function extensionForContainer(
+  container: "mp4" | "webm" | "wav",
+): string {
   return container;
 }
 

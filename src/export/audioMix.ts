@@ -39,7 +39,11 @@ export interface MixSegment {
  * tracks; sample assets have no file and are skipped by the
  * renderer, not here.
  */
-export function mixPlan(project: Project, startUs: number, endUs: number): MixSegment[] {
+export function mixPlan(
+  project: Project,
+  startUs: number,
+  endUs: number,
+): MixSegment[] {
   return audioSegments(project, startUs, endUs).map((segment) => ({
     asset: segment.asset,
     whenSec: Math.max(0, (segment.startUs - startUs) / 1_000_000),
@@ -87,7 +91,8 @@ export async function renderOfflineMix(
 ): Promise<OfflineMixResult | null> {
   const plan = mixPlan(project, startUs, endUs);
   if (plan.length === 0) return null;
-  const createContext = access.createOfflineContext ?? defaultCreateOfflineContext;
+  const createContext =
+    access.createOfflineContext ?? defaultCreateOfflineContext;
   const length = Math.max(
     1,
     Math.ceil(((endUs - startUs) / 1_000_000) * MIX_SAMPLE_RATE),
@@ -122,7 +127,11 @@ export async function renderOfflineMix(
     if (segment.reverse === true) {
       let rev = reversed.get(segment.asset.id);
       if (rev === undefined) {
-        rev = ctx.createBuffer(buffer.numberOfChannels, buffer.length, buffer.sampleRate);
+        rev = ctx.createBuffer(
+          buffer.numberOfChannels,
+          buffer.length,
+          buffer.sampleRate,
+        );
         for (let ch = 0; ch < buffer.numberOfChannels; ch++) {
           const src = buffer.getChannelData(ch);
           const dst = rev.getChannelData(ch);
@@ -198,7 +207,11 @@ export function encodeWav(buffer: AudioBufferLike): Blob {
     const data = buffer.getChannelData(ch);
     for (let i = 0; i < frames; i += 1) {
       const sample = Math.max(-1, Math.min(1, data[i] ?? 0));
-      view.setInt16(44 + (i * channels + ch) * 2, Math.round(sample * 32767), true);
+      view.setInt16(
+        44 + (i * channels + ch) * 2,
+        Math.round(sample * 32767),
+        true,
+      );
     }
   }
   return new Blob([out], { type: "audio/wav" });

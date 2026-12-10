@@ -27,7 +27,14 @@ function baseProject(): Project {
     timelineDurationUs: 10_000_000,
     sourceInUs: 0,
     speedCurve: [],
-    transform: { x: 0, y: 0, scale: 100, rotation: 0, anchorX: 960, anchorY: 540 },
+    transform: {
+      x: 0,
+      y: 0,
+      scale: 100,
+      rotation: 0,
+      anchorX: 960,
+      anchorY: 540,
+    },
     opacity: 100,
     blendMode: "Normal",
     effects: [],
@@ -79,7 +86,9 @@ describe("runPreflight", () => {
       outUs: null,
       hasFile: () => false,
     });
-    expect(issues.some((i) => i.level === "error" && i.message.includes("clip.mp4"))).toBe(true);
+    expect(
+      issues.some((i) => i.level === "error" && i.message.includes("clip.mp4")),
+    ).toBe(true);
   });
 
   it("does not fail sample clips — they render as generated frames", () => {
@@ -125,7 +134,9 @@ describe("runPreflight", () => {
       outUs: 5_000_000,
       hasFile: () => true,
     });
-    expect(issues.some((i) => i.level === "error" && /in\/out/i.test(i.message))).toBe(true);
+    expect(
+      issues.some((i) => i.level === "error" && /in\/out/i.test(i.message)),
+    ).toBe(true);
   });
 
   it("errors on audio-only with no audible clip in range", () => {
@@ -141,7 +152,9 @@ describe("runPreflight", () => {
       outUs: 25_000_000,
       hasFile: () => true,
     });
-    expect(issues.some((i) => i.level === "error" && /audio/i.test(i.message))).toBe(true);
+    expect(
+      issues.some((i) => i.level === "error" && /audio/i.test(i.message)),
+    ).toBe(true);
   });
 
   it("warns (does not error) on a video preset with no video in range", () => {
@@ -161,7 +174,52 @@ describe("runPreflight", () => {
     });
     // The range holds no clip at all — but the timeline is not empty,
     // so the issue is the black-frames warning, not an error.
-    expect(issues.some((i) => i.level === "warning" && /black frames/i.test(i.message))).toBe(true);
+    expect(
+      issues.some(
+        (i) => i.level === "warning" && /black frames/i.test(i.message),
+      ),
+    ).toBe(true);
     expect(issues.every((i) => i.level !== "error")).toBe(true);
+  });
+
+  it("warns when the estimated file is over the memory budget, and not for a short export", () => {
+    const preset = presetById("youtube-4k");
+    if (preset === undefined) throw new Error("preset missing");
+    const project = baseProject();
+    // Stretch the clip to 10 minutes: 4K high quality ≈ 35 Mbps × 2 = 70 Mbps.
+    const clip = project.tracks.find((t) => t.id === "V1")?.clips[0];
+    if (clip !== undefined) {
+      clip.timelineDurationUs = 600_000_000;
+      const asset = project.assets[0];
+      if (asset !== undefined) asset.durationUs = 600_000_000;
+    }
+    const issues = runPreflight({
+      project,
+      preset,
+      rangeKind: "full",
+      inUs: null,
+      outUs: null,
+      hasFile: () => true,
+      quality: "high",
+    });
+    expect(
+      issues.some(
+        (i) => i.level === "warning" && /assembled in memory/i.test(i.message),
+      ),
+    ).toBe(true);
+    // The same project at 1080p medium for 10 s stays under budget.
+    const short = baseProject();
+    const shortIssues = runPreflight({
+      project: short,
+      preset: presetById("youtube-1080p")!,
+      rangeKind: "full",
+      inUs: null,
+      outUs: null,
+      hasFile: () => true,
+      quality: "medium",
+    });
+    expect(
+      shortIssues.some((i) => /assembled in memory/i.test(i.message)),
+    ).toBe(false);
   });
 });

@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { exportFileName, sanitizeFileNamePart, timestampPart } from "./filename";
+import {
+  exportFileName,
+  sanitizeFileNamePart,
+  timestampPart,
+} from "./filename";
 
 describe("exportFileName", () => {
   const date = new Date(2026, 11, 7, 17, 3, 18);
@@ -17,7 +21,9 @@ describe("exportFileName", () => {
   });
 
   it("timestamp is zero-padded YYYYMMDD-HHmmss", () => {
-    expect(timestampPart(new Date(2026, 0, 2, 3, 4, 5))).toBe("20260102-030405");
+    expect(timestampPart(new Date(2026, 0, 2, 3, 4, 5))).toBe(
+      "20260102-030405",
+    );
   });
 
   it("audio-only export gets a .wav extension", () => {

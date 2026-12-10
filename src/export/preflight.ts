@@ -10,7 +10,8 @@
 
 import { projectDurationUs } from "../project/types";
 import type { Project } from "../project/types";
-import type { ExportPreset } from "./presets";
+import type { ExportPreset, ExportQuality } from "./presets";
+import { videoBitrateFor } from "./presets";
 import { rangeHasAudio, rangeHasVideo, resolveExportRange } from "./renderLoop";
 import type { ExportRangeKind } from "./renderLoop";
 
@@ -27,9 +28,28 @@ export interface PreflightInput {
   outUs: number | null;
   /** True when the asset's source file is held in this session. */
   hasFile: (assetId: string) => boolean;
+  /** Quality level, for the estimated-file-size warning. */
+  quality?: ExportQuality;
 }
 
 const LONG_EXPORT_US = 10 * 60 * 1_000_000;
+/** Estimated file size (MB) above which the export warns about
+ * memory — the finished file is assembled in memory (see
+ * webcodecs.ts), so a huge file on a phone is a crash risk. */
+export const LARGE_EXPORT_MB = 150;
+
+/** Estimated output size in bytes: video bitrate × range seconds
+ * (+ audio bitrate × seconds). Pure, so tests can drive it. */
+export function estimateExportBytes(
+  preset: ExportPreset,
+  quality: ExportQuality,
+  rangeSeconds: number,
+): number {
+  const bits =
+    (videoBitrateFor(preset, quality) + preset.audioBitsPerSecond) *
+    Math.max(0, rangeSeconds);
+  return Math.round(bits / 8);
+}
 
 export function runPreflight(input: PreflightInput): PreflightIssue[] {
   const { project, preset, rangeKind, inUs, outUs, hasFile } = input;
@@ -70,7 +90,8 @@ export function runPreflight(input: PreflightInput): PreflightIssue[] {
   for (const track of project.tracks) {
     for (const clip of track.clips) {
       const endUs = clip.timelineStartUs + clip.timelineDurationUs;
-      if (clip.timelineStartUs >= range.endUs || endUs <= range.startUs) continue;
+      if (clip.timelineStartUs >= range.endUs || endUs <= range.startUs)
+        continue;
       if (clip.assetId === null) continue;
       const asset = assets.get(clip.assetId);
       if (asset === undefined) {
@@ -94,13 +115,15 @@ export function runPreflight(input: PreflightInput): PreflightIssue[] {
     if (!rangeHasAudio(project, range)) {
       issues.push({
         level: "error",
-        message: "Audio-only export needs at least one audible clip in the range.",
+        message:
+          "Audio-only export needs at least one audible clip in the range.",
       });
     }
   } else if (!rangeHasVideo(project, range)) {
     issues.push({
       level: "warning",
-      message: "No video clip in this range — the export will be black frames with audio only.",
+      message:
+        "No video clip in this range — the export will be black frames with audio only.",
     });
   }
 
@@ -110,6 +133,22 @@ export function runPreflight(input: PreflightInput): PreflightIssue[] {
       message:
         "Export is longer than 10 minutes — it renders in real time, so this will take a while. Consider the in/out range for a shorter export.",
     });
+  }
+
+  if (preset.kind === "video") {
+    const estimatedMb =
+      estimateExportBytes(
+        preset,
+        input.quality ?? "medium",
+        (range.endUs - range.startUs) / 1_000_000,
+      ) /
+      (1024 * 1024);
+    if (estimatedMb > LARGE_EXPORT_MB) {
+      issues.push({
+        level: "warning",
+        message: `Estimated file ~${Math.round(estimatedMb)} MB — the export is assembled in memory, so on a phone this can run out of memory. The Draft 720p preset keeps it small.`,
+      });
+    }
   }
 
   return issues;

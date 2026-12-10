@@ -14,13 +14,20 @@ function blobToArrayBuffer(blob: Blob): Promise<ArrayBuffer> {
   });
 }
 
-function fakeBuffer(channels: number, frames: number, sampleRate: number): AudioBufferLike {
-  const data = Array.from({ length: channels }, () => new Float32Array(frames).fill(0.5));
+function fakeBuffer(
+  channels: number,
+  frames: number,
+  sampleRate: number,
+): AudioBufferLike {
+  const data = Array.from({ length: channels }, () =>
+    new Float32Array(frames).fill(0.5),
+  );
   return {
     numberOfChannels: channels,
     length: frames,
     sampleRate,
-    getChannelData: (channel: number) => data[channel] ?? new Float32Array(frames),
+    getChannelData: (channel: number) =>
+      data[channel] ?? new Float32Array(frames),
   };
 }
 
@@ -81,7 +88,14 @@ describe("mixPlan", () => {
       timelineDurationUs: 4_000_000,
       sourceInUs: 500_000,
       speedCurve: [],
-      transform: { x: 0, y: 0, scale: 100, rotation: 0, anchorX: 960, anchorY: 540 },
+      transform: {
+        x: 0,
+        y: 0,
+        scale: 100,
+        rotation: 0,
+        anchorX: 960,
+        anchorY: 540,
+      },
       opacity: 100,
       blendMode: "Normal",
       effects: [],
@@ -122,7 +136,14 @@ describe("mixPlan", () => {
       timelineDurationUs: 4_000_000,
       sourceInUs: 0,
       speedCurve: [],
-      transform: { x: 0, y: 0, scale: 100, rotation: 0, anchorX: 960, anchorY: 540 },
+      transform: {
+        x: 0,
+        y: 0,
+        scale: 100,
+        rotation: 0,
+        anchorX: 960,
+        anchorY: 540,
+      },
       opacity: 100,
       blendMode: "Normal",
       effects: [],
@@ -154,7 +175,14 @@ describe("mixPlan", () => {
       timelineDurationUs: 4_000_000,
       sourceInUs: 0,
       speedCurve: [],
-      transform: { x: 0, y: 0, scale: 100, rotation: 0, anchorX: 960, anchorY: 540 },
+      transform: {
+        x: 0,
+        y: 0,
+        scale: 100,
+        rotation: 0,
+        anchorX: 960,
+        anchorY: 540,
+      },
       opacity: 100,
       blendMode: "Normal",
       effects: [],
@@ -190,7 +218,12 @@ describe("renderOfflineMix with reversed clips", () => {
       getChannelData: () => decodedData,
     };
     const created: Array<{ data: Float32Array }> = [];
-    const starts: Array<{ when: number; offset: number; duration: number; buffer: unknown }> = [];
+    const starts: Array<{
+      when: number;
+      offset: number;
+      duration: number;
+      buffer: unknown;
+    }> = [];
     const fakeCtx = {
       destination: {},
       decodeAudioData: async () => decoded,
@@ -242,7 +275,14 @@ describe("renderOfflineMix with reversed clips", () => {
       timelineDurationUs: 8_000_000,
       sourceInUs: 0,
       speedCurve: [],
-      transform: { x: 0, y: 0, scale: 100, rotation: 0, anchorX: 960, anchorY: 540 },
+      transform: {
+        x: 0,
+        y: 0,
+        scale: 100,
+        rotation: 0,
+        anchorX: 960,
+        anchorY: 540,
+      },
       opacity: 100,
       blendMode: "Normal",
       effects: [],
