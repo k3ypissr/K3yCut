@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 
 export interface MenuItemDef {
   label: string;
@@ -32,19 +33,35 @@ interface MenuBarProps {
  * focuses its first enabled item, Up/Down move inside an open menu,
  * Enter runs the focused item, Escape closes and returns focus to the
  * menu button. Tab still moves through the bar like any other control.
+ *
+ * Fix round 8: the bar stays on ONE line on mobile — a single-line
+ * horizontal scroller (overflow-x-auto, scrollbar hidden by the
+ * app-wide rule in index.css), no wrapping. Menu buttons are 44px
+ * tall on phone widths. The open menu's dropdown is portaled to
+ * document.body and fixed-positioned under its button, because a
+ * dropdown rendered inside an overflow-x-auto container would be
+ * clipped by the scroll container.
  */
 export default function MenuBar({ menus }: MenuBarProps) {
   const [openMenu, setOpenMenu] = useState<string | null>(null);
+  // Fixed position of the open menu's dropdown (viewport coords).
+  const [menuAnchor, setMenuAnchor] = useState<{
+    left: number;
+    top: number;
+  } | null>(null);
   const barRef = useRef<HTMLDivElement>(null);
+  const portalRef = useRef<HTMLDivElement | null>(null);
   const menuButtonRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const menuItemRefs = useRef<(HTMLButtonElement | null)[]>([]);
 
   useEffect(() => {
     if (openMenu === null) return;
     const onPointerDown = (event: MouseEvent) => {
+      const target = event.target as Node;
       if (
         barRef.current !== null &&
-        !barRef.current.contains(event.target as Node)
+        !barRef.current.contains(target) &&
+        !(portalRef.current !== null && portalRef.current.contains(target))
       ) {
         setOpenMenu(null);
       }
@@ -52,11 +69,18 @@ export default function MenuBar({ menus }: MenuBarProps) {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") setOpenMenu(null);
     };
+    // A scroll or resize moves the anchor out from under the
+    // dropdown, so the menu just closes instead of floating.
+    const onScrollOrResize = () => setOpenMenu(null);
     document.addEventListener("mousedown", onPointerDown);
     document.addEventListener("keydown", onKeyDown);
+    window.addEventListener("scroll", onScrollOrResize, true);
+    window.addEventListener("resize", onScrollOrResize);
     return () => {
       document.removeEventListener("mousedown", onPointerDown);
       document.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("scroll", onScrollOrResize, true);
+      window.removeEventListener("resize", onScrollOrResize);
     };
   }, [openMenu]);
 
@@ -79,9 +103,29 @@ export default function MenuBar({ menus }: MenuBarProps) {
     });
   };
 
-  const openAndFocus = (menuLabel: string) => {
+  /** Fixed position for a dropdown under its button, clamped on-screen. */
+  const anchorFor = (button: HTMLButtonElement) => {
+    const rect = button.getBoundingClientRect();
+    const width = 224; // min-w-56
+    const left = Math.min(
+      Math.max(8, rect.left),
+      Math.max(8, window.innerWidth - width - 8),
+    );
+    return { left, top: rect.bottom + 4 };
+  };
+
+  const openMenuFor = (menuLabel: string, button: HTMLButtonElement) => {
+    setMenuAnchor(anchorFor(button));
     setOpenMenu(menuLabel);
     focusFirstMenuItem(menuLabel);
+  };
+
+  const toggleMenu = (menu: MenuDef, button: HTMLButtonElement) => {
+    if (openMenu === menu.label) {
+      setOpenMenu(null);
+    } else {
+      openMenuFor(menu.label, button);
+    }
   };
 
   const onMenuButtonKeyDown = (
@@ -92,20 +136,40 @@ export default function MenuBar({ menus }: MenuBarProps) {
     if (event.key === "ArrowRight") {
       event.preventDefault();
       const next = (index + 1) % menus.length;
+      const nextButton = menuButtonRefs.current[next];
       focusMenuButton(next);
-      if (openMenu !== null) setOpenMenu(menus[next]?.label ?? null);
+      if (openMenu !== null) {
+        const nextLabel = menus[next]?.label ?? null;
+        if (nextLabel !== null && nextButton !== null) {
+          setMenuAnchor(anchorFor(nextButton));
+          setOpenMenu(nextLabel);
+          focusFirstMenuItem(nextLabel);
+        } else {
+          setOpenMenu(null);
+        }
+      }
     } else if (event.key === "ArrowLeft") {
       event.preventDefault();
       const prev = (index - 1 + menus.length) % menus.length;
+      const prevButton = menuButtonRefs.current[prev];
       focusMenuButton(prev);
-      if (openMenu !== null) setOpenMenu(menus[prev]?.label ?? null);
+      if (openMenu !== null) {
+        const prevLabel = menus[prev]?.label ?? null;
+        if (prevLabel !== null && prevButton !== null) {
+          setMenuAnchor(anchorFor(prevButton));
+          setOpenMenu(prevLabel);
+          focusFirstMenuItem(prevLabel);
+        } else {
+          setOpenMenu(null);
+        }
+      }
     } else if (
       event.key === "ArrowDown" ||
       event.key === "Enter" ||
       event.key === " "
     ) {
       event.preventDefault();
-      openAndFocus(menu.label);
+      openMenuFor(menu.label, event.currentTarget);
     }
   };
 
@@ -136,89 +200,108 @@ export default function MenuBar({ menus }: MenuBarProps) {
     }
   };
 
+  const openMenuDef =
+    openMenu !== null ? menus.find((m) => m.label === openMenu) : undefined;
+
   return (
-    <div
-      ref={barRef}
-      // Fix round 7: on phone widths the menus wrap onto a second
-      // row instead of running off the right edge (at 360px the bar
-      // was 468px wide). Desktop unchanged: flex-wrap only below
-      // the sm breakpoint, and the dropdowns are absolutely
-      // positioned so wrapping does not clip them.
-      className="flex h-8 shrink-0 items-center gap-0.5 border-b border-hairline bg-panel px-2 max-sm:h-auto max-sm:flex-wrap max-sm:py-1"
-      role="menubar"
-      aria-label="Application menu"
-    >
-      {menus.map((menu, menuIndex) => {
-        const isOpen = openMenu === menu.label;
-        return (
-          <div key={menu.label} className="relative">
-            <button
-              type="button"
-              ref={(el) => {
-                menuButtonRefs.current[menuIndex] = el;
-              }}
-              role="menuitem"
-              aria-haspopup="true"
-              aria-expanded={isOpen}
-              onClick={() => setOpenMenu(isOpen ? null : menu.label)}
-              onKeyDown={(event) => onMenuButtonKeyDown(event, menuIndex, menu)}
-              className={`rounded-control px-2.5 py-0.5 text-[13px] transition-colors duration-ui ease-out focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent ${
-                isOpen
-                  ? "bg-raised text-ink"
-                  : "text-ink-secondary hover:bg-raised hover:text-ink"
-              }`}
-            >
-              {menu.label}
-            </button>
-            {isOpen && (
-              <div
-                role="menu"
-                aria-label={`${menu.label} menu`}
-                className="absolute left-0 top-full z-50 mt-1 min-w-56 rounded-control border border-hairline bg-raised py-1 shadow-[0_8px_32px_rgba(0,0,0,0.55)]"
+    <>
+      <div
+        ref={barRef}
+        // Fix round 8: single line on mobile — horizontal scroll
+        // with no visible scrollbar (index.css hides it app-wide),
+        // 44px-tall menu buttons below sm. Desktop unchanged.
+        className="flex h-8 shrink-0 items-center gap-0.5 overflow-x-auto border-b border-hairline bg-panel px-2 max-sm:h-11"
+        role="menubar"
+        aria-label="Application menu"
+      >
+        {menus.map((menu, menuIndex) => {
+          const isOpen = openMenu === menu.label;
+          return (
+            <div key={menu.label} className="relative shrink-0">
+              <button
+                type="button"
+                ref={(el) => {
+                  menuButtonRefs.current[menuIndex] = el;
+                }}
+                role="menuitem"
+                aria-haspopup="true"
+                aria-expanded={isOpen}
+                onClick={(event) => toggleMenu(menu, event.currentTarget)}
+                onKeyDown={(event) =>
+                  onMenuButtonKeyDown(event, menuIndex, menu)
+                }
+                className={`whitespace-nowrap rounded-control px-2.5 py-0.5 text-[13px] transition-colors duration-ui ease-out focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent max-sm:min-h-[44px] max-sm:px-3 ${
+                  isOpen
+                    ? "bg-raised text-ink"
+                    : "text-ink-secondary hover:bg-raised hover:text-ink"
+                }`}
               >
-                {menu.items.map((item, itemIndex) => {
-                  const disabled = item.action === undefined;
-                  return (
-                    <button
-                      key={item.label}
-                      type="button"
-                      ref={(el) => {
-                        menuItemRefs.current[itemIndex] = el;
-                      }}
-                      role="menuitem"
-                      aria-label={item.label}
-                      disabled={disabled}
-                      title={
-                        disabled
-                          ? (item.disabledReason ??
-                            `Coming soon — Step ${item.step ?? "?"}`)
-                          : item.shortcut !== undefined
-                            ? `${item.label} (${item.shortcut})`
-                            : item.label
-                      }
-                      onClick={() => {
-                        setOpenMenu(null);
-                        item.action?.();
-                      }}
-                      onKeyDown={(event) =>
-                        onMenuItemKeyDown(event, menuIndex, itemIndex, menu)
-                      }
-                      className="flex w-full items-center justify-between gap-4 px-3 py-1.5 text-left text-[13px] transition-colors duration-ui ease-out hover:bg-panel focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:text-ink-disabled disabled:hover:bg-transparent"
-                    >
-                      <span>{item.label}</span>
-                      {item.shortcut !== undefined && (
-                        <kbd className="rounded bg-panel px-1.5 py-0.5 font-mono text-[11px] text-ink-secondary">
-                          {item.shortcut}
-                        </kbd>
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        );
-      })}
-    </div>
+                {menu.label}
+              </button>
+            </div>
+          );
+        })}
+      </div>
+      {openMenuDef !== undefined &&
+        menuAnchor !== null &&
+        createPortal(
+          <div
+            ref={portalRef}
+            role="menu"
+            aria-label={`${openMenuDef.label} menu`}
+            style={{
+              position: "fixed",
+              left: menuAnchor.left,
+              top: menuAnchor.top,
+            }}
+            className="z-50 min-w-56 rounded-control border border-hairline bg-raised py-1 shadow-[0_8px_32px_rgba(0,0,0,0.55)]"
+          >
+            {openMenuDef.items.map((item, itemIndex) => {
+              const disabled = item.action === undefined;
+              return (
+                <button
+                  key={item.label}
+                  type="button"
+                  ref={(el) => {
+                    menuItemRefs.current[itemIndex] = el;
+                  }}
+                  role="menuitem"
+                  aria-label={item.label}
+                  disabled={disabled}
+                  title={
+                    disabled
+                      ? (item.disabledReason ??
+                        `Coming soon — Step ${item.step ?? "?"}`)
+                      : item.shortcut !== undefined
+                        ? `${item.label} (${item.shortcut})`
+                        : item.label
+                  }
+                  onClick={() => {
+                    setOpenMenu(null);
+                    item.action?.();
+                  }}
+                  onKeyDown={(event) =>
+                    onMenuItemKeyDown(
+                      event,
+                      menus.indexOf(openMenuDef),
+                      itemIndex,
+                      openMenuDef,
+                    )
+                  }
+                  className="flex w-full items-center justify-between gap-4 px-3 py-1.5 text-left text-[13px] transition-colors duration-ui ease-out hover:bg-panel focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:text-ink-disabled disabled:hover:bg-transparent"
+                >
+                  <span>{item.label}</span>
+                  {item.shortcut !== undefined && (
+                    <kbd className="rounded bg-panel px-1.5 py-0.5 font-mono text-[11px] text-ink-secondary">
+                      {item.shortcut}
+                    </kbd>
+                  )}
+                </button>
+              );
+            })}
+          </div>,
+          document.body,
+        )}
+    </>
   );
 }
