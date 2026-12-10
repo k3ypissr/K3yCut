@@ -42,7 +42,10 @@ export default function MenuBar({ menus }: MenuBarProps) {
   useEffect(() => {
     if (openMenu === null) return;
     const onPointerDown = (event: MouseEvent) => {
-      if (barRef.current !== null && !barRef.current.contains(event.target as Node)) {
+      if (
+        barRef.current !== null &&
+        !barRef.current.contains(event.target as Node)
+      ) {
         setOpenMenu(null);
       }
     };
@@ -68,7 +71,9 @@ export default function MenuBar({ menus }: MenuBarProps) {
     requestAnimationFrame(() => {
       const menu = menus.find((m) => m.label === menuLabel);
       if (menu === undefined) return;
-      const firstEnabled = menu.items.findIndex((item) => item.action !== undefined);
+      const firstEnabled = menu.items.findIndex(
+        (item) => item.action !== undefined,
+      );
       if (firstEnabled === -1) return;
       menuItemRefs.current[firstEnabled]?.focus();
     });
@@ -94,7 +99,11 @@ export default function MenuBar({ menus }: MenuBarProps) {
       const prev = (index - 1 + menus.length) % menus.length;
       focusMenuButton(prev);
       if (openMenu !== null) setOpenMenu(menus[prev]?.label ?? null);
-    } else if (event.key === "ArrowDown" || event.key === "Enter" || event.key === " ") {
+    } else if (
+      event.key === "ArrowDown" ||
+      event.key === "Enter" ||
+      event.key === " "
+    ) {
       event.preventDefault();
       openAndFocus(menu.label);
     }
@@ -130,7 +139,12 @@ export default function MenuBar({ menus }: MenuBarProps) {
   return (
     <div
       ref={barRef}
-      className="flex h-8 shrink-0 items-center gap-0.5 border-b border-hairline bg-panel px-2"
+      // Fix round 7: on phone widths the menus wrap onto a second
+      // row instead of running off the right edge (at 360px the bar
+      // was 468px wide). Desktop unchanged: flex-wrap only below
+      // the sm breakpoint, and the dropdowns are absolutely
+      // positioned so wrapping does not clip them.
+      className="flex h-8 shrink-0 items-center gap-0.5 border-b border-hairline bg-panel px-2 max-sm:h-auto max-sm:flex-wrap max-sm:py-1"
       role="menubar"
       aria-label="Application menu"
     >
@@ -149,7 +163,9 @@ export default function MenuBar({ menus }: MenuBarProps) {
               onClick={() => setOpenMenu(isOpen ? null : menu.label)}
               onKeyDown={(event) => onMenuButtonKeyDown(event, menuIndex, menu)}
               className={`rounded-control px-2.5 py-0.5 text-[13px] transition-colors duration-ui ease-out focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent ${
-                isOpen ? "bg-raised text-ink" : "text-ink-secondary hover:bg-raised hover:text-ink"
+                isOpen
+                  ? "bg-raised text-ink"
+                  : "text-ink-secondary hover:bg-raised hover:text-ink"
               }`}
             >
               {menu.label}
@@ -174,7 +190,8 @@ export default function MenuBar({ menus }: MenuBarProps) {
                       disabled={disabled}
                       title={
                         disabled
-                          ? (item.disabledReason ?? `Coming soon — Step ${item.step ?? "?"}`)
+                          ? (item.disabledReason ??
+                            `Coming soon — Step ${item.step ?? "?"}`)
                           : item.shortcut !== undefined
                             ? `${item.label} (${item.shortcut})`
                             : item.label

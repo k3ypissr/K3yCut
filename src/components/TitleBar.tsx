@@ -1,4 +1,12 @@
-import { Download, Moon, Redo2, Scissors, Settings, Sun, Undo2 } from "lucide-react";
+import {
+  Download,
+  Moon,
+  Redo2,
+  Scissors,
+  Settings,
+  Sun,
+  Undo2,
+} from "lucide-react";
 import { WORKSPACES } from "../layout";
 import type { WorkspaceId } from "../layout";
 import type { Theme } from "../theme";
@@ -51,7 +59,12 @@ export default function TitleBar({
   onOpenSettings,
 }: TitleBarProps) {
   return (
-    <div className="flex h-8 shrink-0 items-center gap-3 border-b border-hairline bg-panel px-3">
+    // Fix round 7: on phone widths the bar wraps (logo + undo/redo,
+    // workspace tabs, then the right controls on their own rows)
+    // instead of overflowing — at 360px it was 694px wide and the
+    // workspace tablist covered the Export button so it could not
+    // be tapped. Desktop unchanged: wrapping only below sm.
+    <div className="flex h-8 shrink-0 items-center gap-3 border-b border-hairline bg-panel px-3 max-sm:h-auto max-sm:flex-wrap max-sm:gap-y-1 max-sm:py-1">
       <div className="flex min-w-0 items-center gap-2">
         <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-control bg-accent/15 text-accent">
           <Scissors className="h-3.5 w-3.5" aria-hidden="true" />
@@ -62,7 +75,11 @@ export default function TitleBar({
         </span>
       </div>
 
-      <div className="flex shrink-0 items-center gap-0.5" role="group" aria-label="Undo and redo">
+      <div
+        className="flex shrink-0 items-center gap-0.5"
+        role="group"
+        aria-label="Undo and redo"
+      >
         <button
           type="button"
           disabled={!canUndo}
@@ -102,7 +119,9 @@ export default function TitleBar({
               title={item.description}
               onClick={() => onWorkspaceChange(item.id)}
               className={`rounded-[4px] px-2.5 py-0.5 text-xs font-medium transition-colors duration-ui ease-out focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent ${
-                active ? "bg-accent/15 text-accent" : "text-ink-secondary hover:text-ink"
+                active
+                  ? "bg-accent/15 text-accent"
+                  : "text-ink-secondary hover:text-ink"
               }`}
             >
               {item.label}
@@ -149,7 +168,9 @@ export default function TitleBar({
                 }
                 onClick={() => onModeChange(value)}
                 className={`rounded-[4px] px-2 py-0.5 text-xs font-medium capitalize transition-colors duration-ui ease-out focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent ${
-                  active ? "bg-accent/15 text-accent" : "text-ink-secondary hover:text-ink"
+                  active
+                    ? "bg-accent/15 text-accent"
+                    : "text-ink-secondary hover:text-ink"
                 }`}
               >
                 {value}
