@@ -18,6 +18,20 @@
  * (0..1) of the span, so a preset scales to any clip length; the
  * duration is clamped to the clip length, and points that collapse
  * onto the same time for one property keep the later value.
+ *
+ * Fix round 6 — whole-clip speed multiplier: whole-clip presets
+ * also run at a speed multiplier (0.5× / 1× / 2× / 3×). A looping
+ * preset (Beat Zoom, Hard Shake, … — its pattern ends where it
+ * started) tiles its pattern `multiplier` times across the clip,
+ * so 2× pulses twice as often; a drift preset (Slow Zoom — its
+ * pattern ends somewhere else) compresses to the first 1/multiplier
+ * of the clip and then holds its end value. 0.5× stretches the
+ * pattern to twice its length, so only its first half plays.
+ * The multiplier lives in the keyframes themselves — no extra
+ * stored field — so save/open keeps it for free, and detection is
+ * a subset match tried highest-multiplier-first (a 2× Slow Zoom
+ * clip also contains the 1× keyframes, so 1× must not be tried
+ * before 2×).
  */
 
 import type { Clip, Keyframe, KeyframeCurve } from "../project/types";
@@ -287,6 +301,188 @@ export function resolveAnimationPresetKeyframes(
 /** The Motion duration options the UI offers (seconds). */
 export const ANIMATION_DURATIONS = [0.5, 1, 2] as const;
 
+/** Speed multipliers offered for whole-clip presets (fix round 6). */
+export const WHOLE_CLIP_SPEED_MULTIPLIERS = [0.5, 1, 2, 3] as const;
+export type WholeClipSpeedMultiplier =
+  (typeof WHOLE_CLIP_SPEED_MULTIPLIERS)[number];
+
+/** A whole-clip preset is either a "loop" (its pattern ends where
+ * it started, so it can tile) or a "drift" (it ends somewhere else,
+ * so speeding it up means it finishes early and holds). */
+export function wholeClipPresetKind(preset: AnimationPreset): "loop" | "drift" {
+  const byProperty = new Map<string, AnimationPresetPoint[]>();
+  for (const point of preset.points) {
+    const list = byProperty.get(point.property) ?? [];
+    list.push(point);
+    byProperty.set(point.property, list);
+  }
+  for (const points of byProperty.values()) {
+    const sorted = [...points].sort((a, b) => a.at - b.at);
+    const first = sorted[0];
+    const last = sorted[sorted.length - 1];
+    if (
+      first === undefined ||
+      last === undefined ||
+      first.at !== 0 ||
+      last.at !== 1 ||
+      first.value !== last.value
+    ) {
+      return "drift";
+    }
+  }
+  return "loop";
+}
+
+/** Piecewise-linear value of one channel of a preset at fraction
+ * `at` (0..1) — all whole-clip presets use Linear curves, so the
+ * interpolation between their points is exactly what the preview
+ * renders. Used to fill the clip-end keyframe when a multiplier
+ * leaves the pattern mid-cycle. */
+export function wholeClipPatternValueAt(
+  preset: AnimationPreset,
+  property: string,
+  at: number,
+): number {
+  const points = preset.points
+    .filter((p) => p.property === property)
+    .sort((a, b) => a.at - b.at);
+  if (points.length === 0) return 0;
+  const clamped = Math.min(1, Math.max(0, at));
+  const first = points[0]!;
+  const last = points[points.length - 1]!;
+  if (clamped <= first.at) return first.value;
+  if (clamped >= last.at) return last.value;
+  for (let i = 1; i < points.length; i += 1) {
+    const prev = points[i - 1]!;
+    const next = points[i]!;
+    if (clamped <= next.at) {
+      if (next.at === prev.at) return next.value;
+      const f = (clamped - prev.at) / (next.at - prev.at);
+      return prev.value + f * (next.value - prev.value);
+    }
+  }
+  return last.value;
+}
+
+/**
+ * Resolve a whole-clip preset at a speed multiplier (fix round 6).
+ * Multiplier 1 is exactly `resolveAnimationPresetKeyframes`. Above
+ * 1 a loop tiles its pattern that many times across the clip; a
+ * drift compresses to the first 1/multiplier of the clip and holds
+ * its end value. Below 1 the pattern stretches: at 0.5× only its
+ * first half plays, ending at the pattern's mid value.
+ */
+export function resolveWholeClipPresetKeyframes(
+  preset: AnimationPreset,
+  clipDurationUs: number,
+  multiplier: number,
+): Keyframe[] {
+  if (clipDurationUs <= 0 || !(multiplier > 0)) return [];
+  if (multiplier === 1) {
+    return resolveAnimationPresetKeyframes(preset, clipDurationUs, 0);
+  }
+  const kind = wholeClipPresetKind(preset);
+  const bySlot = new Map<string, Keyframe>();
+  const add = (property: string, fraction: number, value: number, curve: KeyframeCurve) => {
+    const timeUs = Math.round(fraction * clipDurationUs);
+    if (timeUs < 0 || timeUs > clipDurationUs) return;
+    bySlot.set(`${property}:${timeUs}`, { property, timeUs, value, curve });
+  };
+  const properties = [...new Set(preset.points.map((p) => p.property))];
+  for (const property of properties) {
+    const points = preset.points
+      .filter((p) => p.property === property)
+      .sort((a, b) => a.at - b.at);
+    if (points.length === 0) continue;
+    const curve = points[0]!.curve;
+    if (kind === "loop") {
+      const tiles = Math.ceil(multiplier);
+      for (let j = 0; j < tiles; j += 1) {
+        for (const point of points) {
+          const t = (j + point.at) / multiplier;
+          if (t <= 1) add(property, t, point.value, point.curve);
+        }
+      }
+      // When no tile point lands on the clip end (a fractional
+      // multiplier), close the pattern at its mid-cycle value.
+      if (!bySlot.has(`${property}:${clipDurationUs}`)) {
+        add(
+          property,
+          1,
+          wholeClipPatternValueAt(preset, property, multiplier - Math.floor(multiplier)),
+          curve,
+        );
+      }
+    } else {
+      for (const point of points) {
+        const t = point.at / multiplier;
+        if (t <= 1) add(property, t, point.value, point.curve);
+      }
+      // The drift either finished early (hold the end value) or
+      // never finished (end at the value it reached by clip end).
+      if (!bySlot.has(`${property}:${clipDurationUs}`)) {
+        add(
+          property,
+          1,
+          wholeClipPatternValueAt(preset, property, Math.min(multiplier, 1)),
+          curve,
+        );
+      }
+    }
+  }
+  return [...bySlot.values()].sort(
+    (a, b) => a.timeUs - b.timeUs || a.property.localeCompare(b.property),
+  );
+}
+
+/**
+ * Subset match: the clip holds a whole-clip preset at this
+ * multiplier when every resolved keyframe is present. A hand-made
+ * keyframe on the same channel does NOT break detection — the
+ * preset is still the motion on the clip. Multipliers are tried
+ * highest-first by `findActiveAnimationPreset`: a 2× Slow Zoom
+ * clip also contains the 1× keyframes, so trying 1× first would
+ * misread it.
+ */
+export function isWholeClipPresetActive(
+  preset: AnimationPreset,
+  clip: Clip,
+  multiplier: number,
+): boolean {
+  const resolved = resolveWholeClipPresetKeyframes(
+    preset,
+    clip.timelineDurationUs,
+    multiplier,
+  );
+  if (resolved.length === 0) return false;
+  return resolved.every((kf) =>
+    clip.keyframes.some(
+      (k) =>
+        k.property === kf.property &&
+        k.timeUs === kf.timeUs &&
+        k.value === kf.value &&
+        k.curve === kf.curve,
+    ),
+  );
+}
+
+/** True when the preset is active at any speed (whole-clip) or at
+ * the given Motion duration (entrance/exit). Used by the Effects
+ * tab tiles, so a 2× Beat Zoom tile still reads active and a click
+ * on it removes the animation instead of re-applying it at 1×. */
+export function isAnimationPresetActiveAtAnySpeed(
+  preset: AnimationPreset,
+  clip: Clip,
+  durationSec: number,
+): boolean {
+  if (preset.span === "whole") {
+    return WHOLE_CLIP_SPEED_MULTIPLIERS.some((m) =>
+      isWholeClipPresetActive(preset, clip, m),
+    );
+  }
+  return isAnimationPresetActive(preset, clip, durationSec);
+}
+
 /** True when the clip holds exactly this preset's keyframes
  * (same property, time and value) for the given duration. */
 export function isAnimationPresetActive(
@@ -310,23 +506,32 @@ export function isAnimationPresetActive(
 /**
  * Fix round 5: find an applied keyframe preset on a clip, trying
  * each Motion duration (whole-clip presets ignore the duration).
- * Returns the preset and the duration it is applied at, or null.
+ * Fix round 6: whole-clip presets are tried at each speed
+ * multiplier, and the match's multiplier is returned — the
+ * multiplier lives in the keyframes, so this is how the UI knows
+ * a 2× Beat Zoom from a 1× one. Entrance/exit presets always
+ * report multiplier 1. Returns the preset and the duration it is
+ * applied at, or null.
  */
 export function findActiveAnimationPreset(
   clip: Clip,
   presets: AnimationPreset[],
-): { preset: AnimationPreset; durationSec: number } | null {
+): { preset: AnimationPreset; durationSec: number; multiplier: number } | null {
   for (const preset of presets) {
     if (preset.span === "whole") {
-      if (isAnimationPresetActive(preset, clip, preset.defaultDurationSec)) {
-        return { preset, durationSec: preset.defaultDurationSec };
+      // Highest multiplier first: a 2× Slow Zoom clip contains
+      // the 1× keyframes, so 1× must not be tried before 2×.
+      for (const multiplier of [...WHOLE_CLIP_SPEED_MULTIPLIERS].reverse()) {
+        if (isWholeClipPresetActive(preset, clip, multiplier)) {
+          return { preset, durationSec: preset.defaultDurationSec, multiplier };
+        }
       }
       continue;
     }
     const durations = [...new Set([preset.defaultDurationSec, ...ANIMATION_DURATIONS])];
     for (const durationSec of durations) {
       if (isAnimationPresetActive(preset, clip, durationSec)) {
-        return { preset, durationSec };
+        return { preset, durationSec, multiplier: 1 };
       }
     }
   }
@@ -400,6 +605,54 @@ export function retimeActiveAnimationPresets(
     properties,
     spanStartUs,
     spanEndUs,
+    keyframes: [...preserved, ...next],
+  };
+}
+
+/**
+ * Fix round 6: re-time a whole-clip preset from one speed
+ * multiplier to another — same shape as
+ * `retimeActiveAnimationPresets`, but the span is the whole clip.
+ * Returns null when nothing is active at the old multiplier, or
+ * when both multipliers resolve identically.
+ */
+export function retimeWholeClipPreset(
+  clip: Clip,
+  preset: AnimationPreset,
+  oldMultiplier: number,
+  newMultiplier: number,
+): RetimeResult | null {
+  if (oldMultiplier === newMultiplier || preset.span !== "whole") return null;
+  if (!isWholeClipPresetActive(preset, clip, oldMultiplier)) return null;
+  const prev = resolveWholeClipPresetKeyframes(
+    preset,
+    clip.timelineDurationUs,
+    oldMultiplier,
+  );
+  const next = resolveWholeClipPresetKeyframes(
+    preset,
+    clip.timelineDurationUs,
+    newMultiplier,
+  );
+  const same =
+    next.length === prev.length &&
+    next.every(
+      (kf, i) =>
+        kf.property === prev[i]?.property &&
+        kf.timeUs === prev[i]?.timeUs &&
+        kf.value === prev[i]?.value &&
+        kf.curve === prev[i]?.curve,
+    );
+  if (same) return null;
+  const properties = [...new Set([...prev, ...next].map((k) => k.property))];
+  const prevKeys = new Set(prev.map((k) => `${k.property}:${k.timeUs}`));
+  const preserved = clip.keyframes.filter(
+    (k) => properties.includes(k.property) && !prevKeys.has(`${k.property}:${k.timeUs}`),
+  );
+  return {
+    properties,
+    spanStartUs: 0,
+    spanEndUs: clip.timelineDurationUs,
     keyframes: [...preserved, ...next],
   };
 }
