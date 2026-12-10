@@ -63,7 +63,8 @@ import { LutParseError, parseCube } from "../creative/lut";
 import { TEXT_ANIMATION_PRESETS } from "../creative/textPresets";
 import {
   ANIMATION_PRESETS,
-  isAnimationPresetActive,
+  findActiveAnimationPreset,
+  isAnimationPresetActiveAtAnySpeed,
   resolveAnimationPresetKeyframes,
   retimeActiveAnimationPresets,
 } from "../creative/animationPresets";
@@ -311,6 +312,22 @@ function TextTab() {
 function EffectsTab() {
   const selectedClip = useSelectedClipForPanel();
   const [animDurationSec, setAnimDurationSec] = useState(1);
+
+  // Fix round 6: the animation preset on the selected clip, if any.
+  // The Motion duration dropdown is disabled when the applied
+  // preset is a whole-clip motion — a duration does nothing for
+  // those; their Speed multiplier in the Inspector's Animation
+  // section is the control. (findActiveAnimationPreset returns
+  // the first match, so when an entrance preset and a whole-clip
+  // preset are both on the clip, the entrance one wins and the
+  // dropdown stays enabled for it — re-timing only ever touches
+  // entrance/exit presets anyway.)
+  const appliedAnimationInPanel =
+    selectedClip === null
+      ? null
+      : findActiveAnimationPreset(selectedClip, [...ANIMATION_PRESETS, ...TRENDING_PRESETS]);
+  const motionDisabled =
+    appliedAnimationInPanel !== null && appliedAnimationInPanel.preset.span === "whole";
   const selectedTrackKind = useProjectStore((state) => {
     if (state.selectedClipId === null) return null;
     return findClipLocation(state.project, state.selectedClipId)?.track.kind ?? null;
@@ -394,7 +411,10 @@ function EffectsTab() {
     const spanStartUs = Math.min(...resolved.map((k) => k.timeUs));
     const spanEndUs = Math.max(...resolved.map((k) => k.timeUs));
     const store = useProjectStore.getState();
-    if (isAnimationPresetActive(preset, selectedClip, animDurationSec)) {
+    // Fix round 6: the toggle check is speed-aware — a 2× Beat Zoom
+    // is still the preset, so clicking its tile removes it instead
+    // of re-applying the 1× keyframes over it.
+    if (isAnimationPresetActiveAtAnySpeed(preset, selectedClip, animDurationSec)) {
       store.dispatch(
         replaceClipKeyframesCommand(
           selectedClip.id,
@@ -583,10 +603,15 @@ function EffectsTab() {
             <span className="text-xs text-ink-secondary">Motion</span>
             <select
               value={animDurationSec}
+              disabled={motionDisabled}
               onChange={(event) => changeAnimDuration(Number(event.target.value))}
               aria-label="Animation duration"
-              title="How long entrance and exit animations run. Changing it re-times the animation already on the clip. Whole-clip motions (Pulse, Float, Shake) loop over the full clip instead."
-              className="h-7 rounded-control border border-hairline bg-raised px-2 text-xs text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
+              title={
+                motionDisabled
+                  ? "Whole-clip motions don't use a duration — change their speed with the Speed multiplier in the Inspector's Animation section."
+                  : "How long entrance and exit animations run. Changing it re-times the animation already on the clip. Whole-clip motions (Pulse, Float, Shake, Beat Zoom, …) loop over the full clip instead — their speed is the multiplier in the Inspector's Animation section."
+              }
+              className="h-7 rounded-control border border-hairline bg-raised px-2 text-xs text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:text-ink-disabled"
             >
               <option value={0.5}>0.5 s</option>
               <option value={1}>1 s</option>
@@ -597,7 +622,7 @@ function EffectsTab() {
             {ANIMATION_PRESETS.map((preset) => {
               const active =
                 selectedClip !== null &&
-                isAnimationPresetActive(preset, selectedClip, animDurationSec);
+                isAnimationPresetActiveAtAnySpeed(preset, selectedClip, animDurationSec);
               const wholeClip = preset.span === "whole";
               return (
                 <li key={preset.id}>
@@ -636,7 +661,7 @@ function EffectsTab() {
             {TRENDING_PRESETS.map((preset) => {
               const active =
                 selectedClip !== null &&
-                isAnimationPresetActive(preset, selectedClip, animDurationSec);
+                isAnimationPresetActiveAtAnySpeed(preset, selectedClip, animDurationSec);
               const wholeClip = preset.span === "whole";
               return (
                 <li key={preset.id}>

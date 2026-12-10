@@ -25,9 +25,13 @@ import {
 } from "../creative/keyframes";
 import {
   ANIMATION_PRESETS,
+  WHOLE_CLIP_SPEED_MULTIPLIERS,
   findActiveAnimationPreset,
   resolveAnimationPresetKeyframes,
+  resolveWholeClipPresetKeyframes,
   retimeActiveAnimationPresets,
+  retimeWholeClipPreset,
+  wholeClipPresetKind,
 } from "../creative/animationPresets";
 import type { KeyframeCurve } from "../project/types";
 import { TRENDING_PRESETS, isSpeedRampActive } from "../creative/trendingPresets";
@@ -192,27 +196,37 @@ interface SectionProps {
   title: string;
   /** DOM id for menu-driven reveals (Clip > Speed…). */
   id?: string;
+  /** Short status shown next to the title (outside the toggle
+   * button, so the button's accessible name stays the title). */
+  badge?: string;
   expanded: boolean;
   onToggle: () => void;
   children: React.ReactNode;
 }
 
-function Section({ title, id, expanded, onToggle, children }: SectionProps) {
+function Section({ title, id, badge, expanded, onToggle, children }: SectionProps) {
   return (
     <section id={id} className="border-b border-hairline">
-      <button
-        type="button"
-        aria-expanded={expanded}
-        onClick={onToggle}
-        className="flex w-full items-center gap-1 px-2 py-2 text-left text-xs font-semibold text-ink transition-colors duration-ui ease-out hover:bg-raised focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
-      >
-        {expanded ? (
-          <ChevronDown className="h-3.5 w-3.5 text-ink-secondary" aria-hidden="true" />
-        ) : (
-          <ChevronRight className="h-3.5 w-3.5 text-ink-secondary" aria-hidden="true" />
+      <div className="flex items-center gap-1">
+        <button
+          type="button"
+          aria-expanded={expanded}
+          onClick={onToggle}
+          className="flex min-w-0 flex-1 items-center gap-1 px-2 py-2 text-left text-xs font-semibold text-ink transition-colors duration-ui ease-out hover:bg-raised focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
+        >
+          {expanded ? (
+            <ChevronDown className="h-3.5 w-3.5 shrink-0 text-ink-secondary" aria-hidden="true" />
+          ) : (
+            <ChevronRight className="h-3.5 w-3.5 shrink-0 text-ink-secondary" aria-hidden="true" />
+          )}
+          <span className="truncate">{title}</span>
+        </button>
+        {badge !== undefined && (
+          <span className="shrink-0 truncate px-1 text-[11px] font-medium text-accent">
+            {badge}
+          </span>
         )}
-        {title}
-      </button>
+      </div>
       {expanded && <div className="space-y-2 px-2 pb-3">{children}</div>}
     </section>
   );
@@ -583,6 +597,21 @@ export default function Inspector({
       : findActiveAnimationPreset(selectedClip, [...ANIMATION_PRESETS, ...TRENDING_PRESETS]);
   const speedRampActive = selectedClip !== null && isSpeedRampActive(selectedClip);
 
+  // Fix round 6: selecting a clip that carries an animation preset
+  // opens the Animation section, so the applied preset and its
+  // speed control are visible without hunting for a collapsed
+  // section. A manual collapse still sticks until the next
+  // selection — this only fires when the selection or the
+  // applied-animation state changes.
+  const selectedClipId = selectedClip?.id ?? null;
+  const hasAppliedAnimation = appliedAnimation !== null || speedRampActive;
+  useEffect(() => {
+    if (selectedClipId === null || !hasAppliedAnimation) return;
+    setExpanded((prev) =>
+      prev.Animation === true ? prev : { ...prev, Animation: true },
+    );
+  }, [selectedClipId, hasAppliedAnimation]);
+
   const retimeAppliedAnimation = (nextSec: number) => {
     if (selectedClip === null || appliedAnimation === null) return;
     const prevSec = appliedAnimation.durationSec;
@@ -606,15 +635,49 @@ export default function Inspector({
     );
   };
 
+  // Fix round 6: the speed multiplier for whole-clip presets —
+  // re-tiles the preset's pattern at the new speed (one undoable
+  // command). The keyframes ARE the stored multiplier, so save/open
+  // keeps it with no extra field.
+  const changeWholeClipMultiplier = (nextMultiplier: number) => {
+    if (selectedClip === null || appliedAnimation === null) return;
+    const prevMultiplier = appliedAnimation.multiplier;
+    if (prevMultiplier === nextMultiplier) return;
+    const retimed = retimeWholeClipPreset(
+      selectedClip,
+      appliedAnimation.preset,
+      prevMultiplier,
+      nextMultiplier,
+    );
+    if (retimed === null) return;
+    useProjectStore.getState().dispatch(
+      replaceClipKeyframesCommand(
+        selectedClip.id,
+        `Animation speed (${prevMultiplier}× → ${nextMultiplier}×)`,
+        retimed.properties,
+        retimed.spanStartUs,
+        retimed.spanEndUs,
+        retimed.keyframes,
+      ),
+    );
+  };
+
   const removeAppliedAnimation = () => {
     if (selectedClip === null) return;
     const store = useProjectStore.getState();
     if (appliedAnimation !== null) {
-      const resolved = resolveAnimationPresetKeyframes(
-        appliedAnimation.preset,
-        selectedClip.timelineDurationUs,
-        appliedAnimation.durationSec,
-      );
+      const resolved =
+        appliedAnimation.preset.span === "whole"
+          ? resolveWholeClipPresetKeyframes(
+              appliedAnimation.preset,
+              selectedClip.timelineDurationUs,
+              appliedAnimation.multiplier,
+            )
+          : resolveAnimationPresetKeyframes(
+              appliedAnimation.preset,
+              selectedClip.timelineDurationUs,
+              appliedAnimation.durationSec,
+            );
       if (resolved.length === 0) return;
       const properties = [...new Set(resolved.map((k) => k.property))];
       store.dispatch(
@@ -1086,12 +1149,27 @@ export default function Inspector({
             </Section>
             )}
             {showAnimationSection && (
-            <Section title="Animation" id="inspector-animation" expanded={expanded.Animation === true} onToggle={() => toggleSection("Animation")}>
+            <Section
+              title="Animation"
+              id="inspector-animation"
+              badge={
+                appliedAnimation !== null
+                  ? appliedAnimation.preset.span === "whole"
+                    ? `${appliedAnimation.preset.name} · ${appliedAnimation.multiplier}×`
+                    : `${appliedAnimation.preset.name} · ${appliedAnimation.durationSec} s`
+                  : speedRampActive
+                    ? "Speed Ramp"
+                    : undefined
+              }
+              expanded={expanded.Animation === true}
+              onToggle={() => toggleSection("Animation")}
+            >
               {/* Fix round 5: the animation preset on this clip —
                   its name, its speed (re-times the keyframes), and
                   a remove button — without opening the Effects tab.
-                  Whole-clip motions show their span instead of a
-                  speed control; Speed Ramp shows its ramp note. */}
+                  Fix round 6: whole-clip motions get a speed
+                  multiplier here instead of a duration — the Motion
+                  duration dropdown does nothing for them. */}
               {(appliedAnimation !== null || speedRampActive) && (
                 <div className="rounded-control border border-hairline bg-raised px-2 py-1.5">
                   <div className="flex items-center justify-between gap-2">
@@ -1123,11 +1201,35 @@ export default function Inspector({
                         <option value={2}>Slow · 2 s</option>
                       </select>
                     </label>
+                  ) : appliedAnimation !== null ? (
+                    <>
+                      <label className="flex items-center gap-1.5 pt-1.5">
+                        <span className="text-xs text-ink-secondary">Speed</span>
+                        <select
+                          value={appliedAnimation.multiplier}
+                          onChange={(event) =>
+                            changeWholeClipMultiplier(Number(event.target.value))
+                          }
+                          aria-label="Whole-clip animation speed"
+                          title="How fast the motion runs over the whole clip — 2× repeats the motion twice as often. The clip stays the same length."
+                          className="h-7 rounded-control border border-hairline bg-workspace px-2 text-xs text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
+                        >
+                          {WHOLE_CLIP_SPEED_MULTIPLIERS.map((m) => (
+                            <option key={m} value={m}>
+                              {m}×{m === 0.5 ? " · Slow" : m === 1 ? " · Normal" : m === 2 ? " · Fast" : " · Fastest"}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <p className="pt-1 text-[11px] text-ink-disabled">
+                        {wholeClipPresetKind(appliedAnimation.preset) === "drift"
+                          ? "The drift finishes earlier and holds the end frame — the clip stays the same length."
+                          : "Repeats the motion faster over the whole clip — the clip stays the same length."}
+                      </p>
+                    </>
                   ) : (
                     <p className="pt-1 text-[11px] text-ink-disabled">
-                      {appliedAnimation !== null
-                        ? "Runs over the whole clip."
-                        : "Slow start (50%), fast finish (200%) — tune the points in the Speed section."}
+                      Slow start (50%), fast finish (200%) — tune the points in the Speed section.
                     </p>
                   )}
                 </div>
