@@ -156,6 +156,12 @@ describe("Editor shell (Step 2)", () => {
     ]) {
       expect(screen.getByText(name)).toBeInTheDocument();
     }
+
+    // Fix round 4: the long helper paragraph under the media list is
+    // gone — its import/cache facts live in the dropzone's tooltip.
+    expect(screen.queryByText(/6 sample items below/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Imported files are cached in this browser/)).not.toBeInTheDocument();
+    expect(screen.getByTestId("media-dropzone").getAttribute("title")).toMatch(/Ctrl\+I/);
   });
 
   it("shows honest empty states on the non-media Project tabs", () => {
@@ -166,10 +172,12 @@ describe("Editor shell (Step 2)", () => {
     expect(screen.getByText(/press Ctrl\+I/)).toBeInTheDocument();
 
     // Fix round 3: the Effects tab shows 12 default presets even
-    // with nothing selected (disabled until a clip is picked), with
-    // a hint instead of the old bare empty state.
+    // with nothing selected (disabled until a clip is picked).
+    // Fix round 4: the intro paragraph is gone — the tiles explain
+    // themselves via tooltips, so the tab is never a blank wall and
+    // no description bar eats vertical space.
     fireEvent.click(screen.getByRole("tab", { name: "Effects tab" }));
-    expect(screen.getByText(/Pick a clip on the timeline, then tap an effect to apply it/)).toBeInTheDocument();
+    expect(screen.queryByText(/Pick a clip on the timeline, then tap an effect to apply it/)).not.toBeInTheDocument();
     expect(screen.getByText("Vivid")).toBeInTheDocument();
     expect(screen.getByText("Black & White")).toBeInTheDocument();
     expect(screen.getByText("Vignette")).toBeInTheDocument();
@@ -180,7 +188,10 @@ describe("Editor shell (Step 2)", () => {
     expect(screen.getByRole("button", { name: /Add title clip/ })).toBeInTheDocument();
 
     // Step 10: the Transitions tab lists the registry, Glitch honestly disabled.
+    // Fix round 4: the "A transition blends…" description bar is gone —
+    // the explanation lives in the Transitions tab button's tooltip.
     fireEvent.click(screen.getByRole("tab", { name: "Transitions tab" }));
+    expect(screen.queryByText(/A transition blends the end of one clip/)).not.toBeInTheDocument();
     expect(screen.getByText("Dissolve")).toBeInTheDocument();
     expect(screen.getByText(/per-slice displacement/)).toBeInTheDocument();
 
@@ -236,6 +247,54 @@ describe("Editor shell (Step 2)", () => {
       window.localStorage.getItem(LAYOUT_STORAGE_KEY) ?? "{}",
     ) as { workspace?: string };
     expect(stored.workspace).toBe("color");
+  });
+
+  it("fix round 4: clip animation presets apply keyframes and toggle off", () => {
+    render(<App />);
+
+    // Select "Interview A" (clip-v1-1) via the store — the timeline
+    // is canvas, so unit tests select through the store.
+    act(() => {
+      useProjectStore.getState().selectClip("clip-v1-1");
+    });
+    fireEvent.click(screen.getByRole("tab", { name: "Effects tab" }));
+    expect(screen.getByTestId("animation-preset-zoom-in")).toBeInTheDocument();
+    expect(screen.getByTestId("animation-preset-zoom-in")).toHaveAttribute("aria-pressed", "false");
+    expect(screen.getByTestId("animation-preset-fly-zoom")).toBeInTheDocument();
+    expect(screen.getByTestId("animation-preset-shake")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId("animation-preset-zoom-in"));
+    expect(screen.getByTestId("animation-preset-zoom-in")).toHaveAttribute("aria-pressed", "true");
+    const clip = findClipLocation(useProjectStore.getState().project, "clip-v1-1")?.clip;
+    expect(clip?.keyframes).toEqual([
+      { property: "transform.scale", timeUs: 0, value: 60, curve: "EaseOut" },
+      { property: "transform.scale", timeUs: 1_000_000, value: 100, curve: "EaseOut" },
+    ]);
+
+    // Toggle off removes the preset's keyframes; undo brings them back.
+    fireEvent.click(screen.getByTestId("animation-preset-zoom-in"));
+    expect(screen.getByTestId("animation-preset-zoom-in")).toHaveAttribute("aria-pressed", "false");
+    expect(
+      findClipLocation(useProjectStore.getState().project, "clip-v1-1")?.clip.keyframes,
+    ).toEqual([]);
+    act(() => {
+      useProjectStore.getState().undo();
+    });
+    expect(screen.getByTestId("animation-preset-zoom-in")).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("fix round 4: no workspace explainer notes in the Inspector", () => {
+    render(<App />);
+
+    // The Effects and Captions workspace notes are deleted — the
+    // sections themselves stay, the bars go.
+    fireEvent.click(screen.getByRole("tab", { name: "Effects workspace" }));
+    expect(screen.queryByText(/Effects workspace — the Animation section/)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Animation" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("tab", { name: "Captions workspace" }));
+    expect(screen.queryByText(/Captions workspace — auto-captions live/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Select a caption clip on T1 to edit its text below/)).not.toBeInTheDocument();
   });
 
   it("pressing B selects the Razor tool and V selects Select", () => {
