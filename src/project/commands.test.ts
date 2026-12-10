@@ -12,6 +12,7 @@ import {
   removeKeyframeCommand,
   removeTrackCommand,
   removeTransitionCommand,
+  replaceClipKeyframesCommand,
   replaceProjectCommand,
   rippleDeleteCommand,
   setClipPropertyCommand,
@@ -431,5 +432,78 @@ describe("AddClipOnNewTrack command (unlimited tracks)", () => {
     expect(after2.tracks.length).toBe(6);
     expect(after2.tracks.find((t) => t.id === track1.id)!.clips.map((c) => c.id)).toEqual(["clip-drop-1"]);
     expect(after2.tracks.find((t) => t.id === track2.id)!.clips.map((c) => c.id)).toEqual(["clip-drop-2"]);
+  });
+});
+
+describe("ReplaceClipKeyframes command (animation presets, fix round 4)", () => {
+  it("applies a preset's keyframes in one step and one undo restores the exact prior state", () => {
+    const before = freshProject();
+    // Seed an unrelated opacity keyframe outside the span — it must survive.
+    const seeded = setKeyframeCommand("clip-v1-1", {
+      property: "opacity",
+      timeUs: secondsToUs(10),
+      value: 50,
+      curve: "Linear",
+    }).apply(before);
+    const preset = [
+      { property: "transform.scale", timeUs: 0, value: 60, curve: "EaseOut" as const },
+      { property: "transform.scale", timeUs: secondsToUs(1), value: 100, curve: "EaseOut" as const },
+    ];
+    const command = replaceClipKeyframesCommand(
+      "clip-v1-1",
+      "Apply Zoom In animation",
+      ["transform.scale"],
+      0,
+      secondsToUs(1),
+      preset,
+    );
+    const applied = command.apply(seeded);
+    const clip = clipOf(applied, "clip-v1-1");
+    expect(clip.keyframes).toEqual([
+      ...preset,
+      { property: "opacity", timeUs: secondsToUs(10), value: 50, curve: "Linear" },
+    ]);
+    expect(isValidProject(applied)).toBe(true);
+    const undone = command.invert().apply(applied);
+    expect(undone).toEqual(seeded);
+    // Toggling off (empty next) removes exactly the preset's keyframes.
+    const removed = replaceClipKeyframesCommand(
+      "clip-v1-1",
+      "Remove Zoom In animation",
+      ["transform.scale"],
+      0,
+      secondsToUs(1),
+      [],
+    ).apply(applied);
+    expect(clipOf(removed, "clip-v1-1").keyframes).toEqual([
+      { property: "opacity", timeUs: secondsToUs(10), value: 50, curve: "Linear" },
+    ]);
+    // Replacing keeps a pre-existing keyframe in the span (undo restores it).
+    const withOld = setKeyframeCommand("clip-v1-1", {
+      property: "transform.scale",
+      timeUs: secondsToUs(1),
+      value: 80,
+      curve: "Linear",
+    }).apply(seeded);
+    const replaced = replaceClipKeyframesCommand(
+      "clip-v1-1",
+      "Apply Zoom In animation",
+      ["transform.scale"],
+      0,
+      secondsToUs(1),
+      preset,
+    );
+    const applied2 = replaced.apply(withOld);
+    expect(clipOf(applied2, "clip-v1-1").keyframes).toEqual([
+      ...preset,
+      { property: "opacity", timeUs: secondsToUs(10), value: 50, curve: "Linear" },
+    ]);
+    // The inverse restores the old keyframe; compare time-sorted,
+    // because replace sorts keyframes by time.
+    const sorted = (kfs: Clip["keyframes"]) =>
+      [...kfs].sort((a, b) => a.timeUs - b.timeUs || a.property.localeCompare(b.property));
+    expect(
+      sorted(clipOf(replaced.invert().apply(applied2), "clip-v1-1").keyframes),
+    ).toEqual(sorted(clipOf(withOld, "clip-v1-1").keyframes));
   });
 });

@@ -849,6 +849,59 @@ export function moveKeyframeCommand(
   return makeCommand("MoveKeyframe", `Move keyframe on ${clipId}`, apply, () => inverse);
 }
 
+// ------------------------------------------- ReplaceClipKeyframes (animation presets)
+
+/**
+ * Fix round 4: replace a clip's keyframes for the given properties
+ * inside [spanStartUs, spanEndUs] with `next` — one command, so one
+ * undo step. This is what applying (or removing) an animation
+ * preset dispatches: the preset's resolved keyframes replace
+ * whatever the clip had in that span, and the inverse restores the
+ * previous keyframes exactly. Passing an empty `next` removes the
+ * span's keyframes (toggle a preset off).
+ */
+export function replaceClipKeyframesCommand(
+  clipId: string,
+  label: string,
+  properties: string[],
+  spanStartUs: number,
+  spanEndUs: number,
+  next: Keyframe[],
+): Command {
+  let inverse: Command = identityCommand(`Undo ${label}`);
+  const inSpan = (k: Keyframe): boolean =>
+    properties.includes(k.property) && k.timeUs >= spanStartUs && k.timeUs <= spanEndUs;
+  const apply = (project: Project): Project => {
+    const location = draftClipLocation(project, clipId);
+    if (location === null) return project;
+    const previous: Keyframe[] = location.clip.keyframes
+      .filter(inSpan)
+      .map((k) => ({ ...k, curve: k.curve }));
+    inverse = replaceClipKeyframesCommand(
+      clipId,
+      `Undo ${label}`,
+      properties,
+      spanStartUs,
+      spanEndUs,
+      previous,
+    );
+    return produce(project, (draft) => {
+      const found = draftClipLocation(draft, clipId);
+      if (found === null) return;
+      const kept = found.clip.keyframes.filter((k) => !inSpan(k));
+      for (const kf of next) {
+        const index = kept.findIndex(
+          (k) => k.property === kf.property && k.timeUs === kf.timeUs,
+        );
+        if (index === -1) kept.push({ ...kf });
+        else kept[index] = { ...kf };
+      }
+      found.clip.keyframes = kept.sort((a, b) => a.timeUs - b.timeUs);
+    });
+  };
+  return makeCommand("ReplaceClipKeyframes", label, apply, () => inverse);
+}
+
 // ------------------------------------------------------------- RemoveEffect
 
 /** Step 10: remove an effect from a clip (inverse re-adds it). */
