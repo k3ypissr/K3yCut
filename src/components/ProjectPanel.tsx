@@ -41,6 +41,7 @@ import {
   projectTransitions,
   removeEffectCommand,
   removeTransitionCommand,
+  replaceClipKeyframesCommand,
   setClipPropertyCommand,
   updateEffectCommand,
   useProjectStore,
@@ -60,6 +61,12 @@ import {
 import type { EffectPreset } from "../creative/effects";
 import { LutParseError, parseCube } from "../creative/lut";
 import { TEXT_ANIMATION_PRESETS } from "../creative/textPresets";
+import {
+  ANIMATION_PRESETS,
+  isAnimationPresetActive,
+  resolveAnimationPresetKeyframes,
+} from "../creative/animationPresets";
+import type { AnimationPreset } from "../creative/animationPresets";
 import { TRANSITION_TYPES } from "../creative/transitions";
 import { useCreativeUiStore } from "../creative/ui";
 import { secondsToUs } from "../timeline/time";
@@ -96,6 +103,22 @@ const TAB_ICONS: Record<ProjectTab, typeof Folder> = {
   "Filters/LUTs": Image,
 };
 
+/** One-line explanation per tab (fix round 4): the per-tab
+ * description bars under the tab row are gone, so the explanation
+ * lives in the tab button's hover tooltip instead — zero vertical
+ * space, same information on hover. */
+const TAB_DESCRIPTIONS: Record<ProjectTab, string> = {
+  Media: "Import, search and drag media onto the timeline.",
+  Audio:
+    "Audio files import with the rest of your media — press Ctrl+I or drop a file on the Media tab.",
+  Text: "Add title clips on T1; edit text, stroke, shadow and animation in the Inspector's Text section.",
+  Stickers: "No stickers yet — stickers arrive in Step 13.",
+  Effects: "Tap a preset to apply it to the selected clip; tap it again to remove it.",
+  Transitions:
+    "A transition blends the end of one clip into the start of the next clip on the same track.",
+  "Filters/LUTs":
+    "Import .cube LUTs and apply them to the selected clip. LUTs are stored in the project file; 3D LUTs up to 33³ supported.",
+};
 /** Hover-wheel handler for the Project tab row (fix round 2): a
  * vertical wheel delta scrolls the row horizontally. Native
  * horizontal wheel / trackpad deltas pass through untouched. Module
@@ -271,12 +294,15 @@ function TextTab() {
  * clip as an undoable command, clicking the active tile removes
  * it again. The tiles stay visible with no clip selected, disabled
  * with a hint, so the tab is never a blank wall. Below the grid:
- * the clip's effect stack (remove per effect) and the text-animation
+ * the clip's effect stack (remove per effect) and the animation
+ * presets: CapCut-style clip animation (fix round 4, keyframes only
+ * — see src/creative/animationPresets.ts) plus the text-animation
  * presets for text clips; other clips point at the Inspector's
  * Animation section for keyframe motion.
  */
 function EffectsTab() {
   const selectedClip = useSelectedClipForPanel();
+  const [animDurationSec, setAnimDurationSec] = useState(1);
   const selectedTrackKind = useProjectStore((state) => {
     if (state.selectedClipId === null) return null;
     return findClipLocation(state.project, state.selectedClipId)?.track.kind ?? null;
@@ -330,6 +356,51 @@ function EffectsTab() {
     );
   };
 
+  /**
+   * Fix round 4: apply (or toggle off) a clip animation preset.
+   * The preset resolves to real keyframes on the existing channels
+   * and one undoable command writes them — the motion then shows
+   * as editable keyframes in the Inspector Animation section.
+   * Re-applying with a different duration replaces the keyframes
+   * in the new span, so no stray keyframes are left behind.
+   */
+  const applyAnimationPreset = (preset: AnimationPreset) => {
+    if (selectedClip === null) return;
+    const resolved = resolveAnimationPresetKeyframes(
+      preset,
+      selectedClip.timelineDurationUs,
+      animDurationSec,
+    );
+    if (resolved.length === 0) return;
+    const properties = [...new Set(resolved.map((k) => k.property))];
+    const spanStartUs = Math.min(...resolved.map((k) => k.timeUs));
+    const spanEndUs = Math.max(...resolved.map((k) => k.timeUs));
+    const store = useProjectStore.getState();
+    if (isAnimationPresetActive(preset, selectedClip, animDurationSec)) {
+      store.dispatch(
+        replaceClipKeyframesCommand(
+          selectedClip.id,
+          `Remove ${preset.name} animation`,
+          properties,
+          spanStartUs,
+          spanEndUs,
+          [],
+        ),
+      );
+    } else {
+      store.dispatch(
+        replaceClipKeyframesCommand(
+          selectedClip.id,
+          `Apply ${preset.name} animation`,
+          properties,
+          spanStartUs,
+          spanEndUs,
+          resolved,
+        ),
+      );
+    }
+  };
+
   const effectLabel = (effect: Clip["effects"][number]): string => {
     if (effect.shaderId === ADJUST_SHADER_ID) {
       const preset =
@@ -350,11 +421,6 @@ function EffectsTab() {
 
   return (
     <div className="min-h-0 flex-1 overflow-y-auto p-2">
-      <p className="px-1 pb-2 text-[11px] leading-relaxed text-ink-disabled">
-        {selectedClip === null
-          ? "Pick a clip on the timeline, then tap an effect to apply it."
-          : `Effects for “${selectedClip.name}” — tap a tile to apply it, tap it again to take it off.`}
-      </p>
       <ul className="grid grid-cols-2 gap-1.5" aria-label="Effect presets">
         {EFFECT_PRESETS.map((preset) => {
           const active =
@@ -442,8 +508,59 @@ function EffectsTab() {
           <p className="px-1 pb-1 pt-3 text-xs font-medium text-ink-secondary">
             Animation
           </p>
+          <label className="flex items-center gap-1.5 px-1 pb-2">
+            <span className="text-xs text-ink-secondary">Motion</span>
+            <select
+              value={animDurationSec}
+              onChange={(event) => setAnimDurationSec(Number(event.target.value))}
+              aria-label="Animation duration"
+              title="How long entrance and exit animations run. Whole-clip motions (Pulse, Float, Shake) loop over the full clip instead."
+              className="h-7 rounded-control border border-hairline bg-raised px-2 text-xs text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
+            >
+              <option value={0.5}>0.5 s</option>
+              <option value={1}>1 s</option>
+              <option value={2}>2 s</option>
+            </select>
+          </label>
+          <ul className="grid grid-cols-2 gap-1.5" aria-label="Clip animation presets">
+            {ANIMATION_PRESETS.map((preset) => {
+              const active =
+                selectedClip !== null &&
+                isAnimationPresetActive(preset, selectedClip, animDurationSec);
+              const wholeClip = preset.span === "whole";
+              return (
+                <li key={preset.id}>
+                  <button
+                    type="button"
+                    data-testid={`animation-preset-${preset.id}`}
+                    aria-pressed={active}
+                    onClick={() => applyAnimationPreset(preset)}
+                    title={
+                      active
+                        ? `Remove ${preset.name} from “${selectedClip.name}” — ${preset.description}`
+                        : `Apply ${preset.name} to “${selectedClip.name}” — ${preset.description}${wholeClip ? " Runs over the whole clip." : ""}`
+                    }
+                    className={`w-full rounded-control border px-2 py-1.5 text-left transition-colors duration-ui ease-out focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent ${
+                      active
+                        ? "border-accent bg-accent/15 text-ink"
+                        : "border-hairline bg-raised text-ink hover:border-accent/50"
+                    }`}
+                  >
+                    <span className="block truncate text-xs font-medium">{preset.name}</span>
+                    <span className="block truncate text-[11px] text-ink-secondary">
+                      {preset.description}
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
           {selectedTrackKind === "Text" ? (
-            <div className="flex flex-wrap gap-1.5 px-1" role="group" aria-label="Text animation presets">
+            <>
+              <p className="px-1 pb-1 pt-3 text-xs font-medium text-ink-secondary">
+                Text entrance
+              </p>
+              <div className="flex flex-wrap gap-1.5 px-1" role="group" aria-label="Text animation presets">
               {TEXT_ANIMATION_PRESETS.map((preset) => {
                 const active =
                   (selectedClip.text?.animationPresetId ?? "none") === preset.id;
@@ -465,12 +582,11 @@ function EffectsTab() {
                   </button>
                 );
               })}
-            </div>
+              </div>
+            </>
           ) : (
-            <p className="px-1 text-[11px] leading-relaxed text-ink-disabled">
-              Clip motion lives in the Inspector&apos;s Animation section —
-              add keyframes for Position, Scale, Rotation or Opacity
-              (Effects workspace). Text clips get entrance animations here.
+            <p className="px-1 text-[11px] text-ink-disabled">
+              Keyframe motion lives in the Inspector&apos;s Animation section.
             </p>
           )}
         </>
@@ -519,12 +635,6 @@ function TransitionsTab() {
 
   return (
     <div className="min-h-0 flex-1 overflow-y-auto p-2">
-      <p className="px-1 pb-2 text-[11px] leading-relaxed text-ink-disabled">
-        A transition blends the end of one clip into the start of the
-        next clip on the same track. Select a clip that has a neighbour
-        after it, pick a transition, and it shows on the timeline and
-        in playback.
-      </p>
       <label className="flex items-center gap-1.5 px-1 pb-2">
         <span className="text-xs text-ink-secondary">Duration</span>
         <select
@@ -726,7 +836,7 @@ function FiltersTab() {
         title={
           selectedClip === null
             ? "Select a clip on the timeline first"
-            : "Import a .cube LUT file and apply it to the selected clip"
+            : "Import a .cube LUT file and apply it to the selected clip — LUTs are stored in the project file (3D LUTs up to 33³ supported)"
         }
         className="w-full rounded-control border border-hairline bg-raised px-2 py-1.5 text-xs font-medium text-ink transition-colors duration-ui ease-out hover:bg-raised/80 hover:text-accent focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:text-ink-disabled"
       >
@@ -792,9 +902,6 @@ function FiltersTab() {
           </ul>
         </>
       )}
-      <p className="px-1 py-3 text-[11px] leading-relaxed text-ink-disabled">
-        LUTs are stored in the project file (the raw .cube text travels with the clip), so they survive save/open. 3D LUTs up to 33³ are supported.
-      </p>
     </div>
   );
 }
@@ -877,11 +984,6 @@ export default function ProjectPanel({
     const samples = assets.filter((a) => a.isSample === true);
     return [...imported, ...samples];
   }, [assets]);
-  const importedCount = useMemo(
-    () => assets.filter((a) => a.isSample !== true).length,
-    [assets],
-  );
-
   const filteredMedia = useMemo(() => {
     const needle = query.trim().toLowerCase();
     if (needle === "") return displayAssets;
@@ -997,7 +1099,7 @@ export default function ProjectPanel({
               role="tab"
               aria-selected={active}
               aria-label={`${tab} tab`}
-              title={`${tab} tab — scroll the tab row with the mouse wheel when it overflows`}
+              title={`${tab} tab — ${TAB_DESCRIPTIONS[tab]} Scroll the tab row with the mouse wheel when it overflows.`}
               ref={(el) => {
                 if (el === null) tabButtonRefs.current.delete(tab);
                 else tabButtonRefs.current.set(tab, el);
@@ -1067,6 +1169,7 @@ export default function ProjectPanel({
 
           <div
             data-testid="media-dropzone"
+            title="Import your own media with Ctrl+I or by dropping files here. Imported files are cached in this browser (IndexedDB) and stay available after a reload; a saved .k3y keeps the metadata, not the file. Drag an item onto the timeline to add it as a clip (undoable with Ctrl+Z). 4K/HEVC clips get a 720p preview proxy (a downscaled still, not a re-encoded video). If a file ever shows Offline, Relink it."
             onDragOver={(event) => {
               event.preventDefault();
               setDragOver(true);
@@ -1279,18 +1382,6 @@ export default function ProjectPanel({
                 })}
               </ul>
             )}
-            <p className="mt-3 px-1 text-[11px] leading-relaxed text-ink-disabled">
-              {importedCount === 0
-                ? "6 sample items below — import your own media with Ctrl+I or by dropping files here."
-                : `${importedCount} imported · ${displayAssets.length - importedCount} samples. `}
-              Imported files are cached in this browser (IndexedDB), so
-              they stay available after a reload — a saved .k3y still
-              keeps the metadata, not the file. Drag an item onto the
-              timeline to add it as a clip (undoable with Ctrl+Z).
-              4K/HEVC clips get a 720p preview proxy (a downscaled
-              still, not a re-encoded video). If a file ever shows
-              Offline, Relink it.
-            </p>
           </div>
         </>
       ) : activeTab === "Text" ? (

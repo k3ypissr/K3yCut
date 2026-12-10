@@ -302,15 +302,13 @@ export default function Inspector({
   }
 
   // Scroll the workspace's primary section into view after the
-  // expand above renders (falls back to the captions banner when
-  // the Text section has no text clip selected to render).
+  // expand above renders. Fix round 4: the captions workspace note
+  // is gone, so there is no fallback target — when the Text section
+  // has no text clip selected to render, there is simply nothing to
+  // scroll to.
   useEffect(() => {
     const primary = WORKSPACE_PRIMARY_SECTION[workspace];
-    const target =
-      document.getElementById(`inspector-${primary.toLowerCase()}`) ??
-      (workspace === "captions"
-        ? document.getElementById("inspector-captions-note")
-        : null);
+    const target = document.getElementById(`inspector-${primary.toLowerCase()}`);
     if (target === null) return;
     requestAnimationFrame(() => {
       // jsdom (Vitest) has no scrollIntoView — guard so the
@@ -597,18 +595,6 @@ export default function Inspector({
       />
 
       <div className="min-h-0 flex-1 overflow-y-auto">
-        {workspace === "captions" && (
-          <p id="inspector-captions-note" className="border-b border-hairline bg-raised/60 px-2 py-2 text-[11px] leading-relaxed text-ink-secondary">
-            Captions workspace — auto-captions live in the Captions &amp; AI panel (timeline toolbar, or
-            Captions → Auto-Captions…). Select a caption clip on T1 to edit its text below.
-          </p>
-        )}
-        {workspace === "effects" && (
-          <p className="border-b border-hairline bg-raised/60 px-2 py-2 text-[11px] leading-relaxed text-ink-secondary">
-            Effects workspace — the Animation section below holds the keyframes; effects on the selected clip are in the Project panel&apos;s Effects tab.
-          </p>
-        )}
-
         <Section title="Video" id="inspector-video" expanded={expanded.Video === true} onToggle={() => toggleSection("Video")}>
           <div className="flex items-center justify-between">
             <span className="text-xs font-medium text-ink-secondary">Transform</span>
