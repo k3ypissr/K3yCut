@@ -70,8 +70,10 @@ no telemetry, no paywalls, no install.
   Captions, Effects — each sets its own Project tab and Inspector focus
 - Light theme is the default (dark is one click away in the title bar);
   Simple/Pro modes; every panel resizable, collapsible and maximizable
-- Usable on a phone: at 360px wide the menus and title bar wrap so every
-  control stays reachable, the export panel fits with thumb-sized preset
+- Usable on a phone: at 360px wide the menus and title bar stay on one
+  line each and scroll sideways with no visible scrollbar (swipe to reach
+  every menu and workspace tab), while theme, Settings and Export stay
+  pinned at the right end; the export panel fits with thumb-sized preset
   cards, and the Draft 720p preset is picked by default
 
 ## Run it locally

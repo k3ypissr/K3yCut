@@ -1423,6 +1423,75 @@ panel at 360px, Draft selected),
 `docs/screenshots/fix7-shell-mobile-360x800.png` (main editor
 at 360px, wrapped header, stacked Inspector fields).
 
+## 23. Fix round 8 manual checklist (2026-12-10) — single-line scrollable menubar on mobile
+
+The round-7 wrap is gone: on phone widths the menubar and the
+title bar are each ONE line again, scrolling sideways with no
+visible scrollbar (the app-wide hidden-scrollbar rule in
+`src/index.css`), exactly the pattern the Project tab row
+already uses. Desktop is unchanged (64px header, no scrolling).
+
+### 23.1 Menubar — one line, 44px tap targets, portaled dropdown
+
+- The bar is `overflow-x-auto` below `sm` (44px tall, menu
+  buttons `min-h-[44px]`); at 1280px it is 32px and fits with no
+  scrolling. Scrollbar hidden (`scrollbar-width: none`).
+- The open menu's dropdown is portaled to `document.body` and
+  fixed-positioned under its button (clamped 8px from the
+  viewport edges) — a dropdown rendered inside an
+  `overflow-x-auto` container would be clipped by it. It closes
+  on Escape, outside click, scroll, or resize.
+- Verified by `scripts/verify-fix8.mjs` (20/20 checks, zero
+  console/page errors): at 360px the bar is 44px, scrollWidth
+  508 > clientWidth 360, a real touch drag (CDP touch events)
+  moves scrollLeft 0 → 148, the last menu (Help) scrolls fully
+  into view, File opens at top 47.5 (button bottom 43.5 + 4),
+  and File > Save downloads `Untitled Project.k3y` — proving
+  portal menu items still run.
+
+### 23.2 Title bar — one line, pinned right controls
+
+- The whole row is a single-line scroller below `sm`; theme /
+  Settings / Export live in an absolute group pinned to the
+  right end (with a `border-l` divider and `bg-panel` backing)
+  so they never scroll away or get overlapped — the round-7 bug
+  (tablist covering Export) cannot recur. A 176px spacer at the
+  end of the scrolled content lets the last item slide fully
+  clear of the pinned group.
+- At `sm+` the scroller is `display: contents`, so its children
+  are direct flex items of the row exactly as before — the
+  desktop layout is byte-identical.
+- Two real bugs found and fixed during verification:
+  - The `sr-only` `<label>` for the aspect select is
+    `position: absolute`, so it took the `relative` title bar
+    as its containing block and its static position deep in
+    the scrolled row inflated the page's scrollWidth to 381 at
+    360px. The label is gone; the select carries
+    `aria-label="Aspect ratio"` instead (same accessible
+    name). Page scrollWidth is 360 again.
+  - The logo group (`min-w-0`) shrank in the scroller and the
+    tablist painted over the wordmark ("K3yCu"). It is
+    `shrink-0` below `sm` (and the wordmark span too); desktop
+    keeps `min-w-0` + shrink so the project name still
+    truncates.
+- Verified by `scripts/verify-fix8.mjs`: at 360px the title-bar
+  row scrolls (scrollWidth 716 > clientWidth 336), the Effects
+  tab scrolls to x=52 (right 112, clear of the pinned group at
+  ~188), Export stays at x=273.89 while the row scrolls, and
+  tapping Export opens the export panel. Desktop: header 64px
+  total, Export at x=1189.89, File menu at top 32.25.
+- Known limitation: the pinned group covers the right ~172px of
+  the scroller's viewport, so the usable scroll window is about
+  176px wide — every tab and control is reachable, but the last
+  tab can never sit at the far right edge; scrolling to max
+  overshoots past it (the spacer is the last content).
+
+Screenshots: `docs/screenshots/fix8-menubar-mobile-360x800.png`
+(menubar scrolled to Help at 360px, title bar with the full
+"K3yCut" wordmark),
+`docs/screenshots/fix8-header-mobile-360x800.png` (export panel
+open at 360px, title bar scrolled to the Effects tab).
+
 ## What to paste back
 
 If anything fails, paste:
