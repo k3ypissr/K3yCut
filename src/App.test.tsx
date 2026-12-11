@@ -52,7 +52,7 @@ describe("Editor shell (Step 2)", () => {
     expect(screen.getByLabelText("Maximise Program panel")).toBeInTheDocument();
     // The "TIMELINE" header bar was removed (workspaces fix) — the
     // timeline is identified by its toolbar + canvas instead.
-    expect(screen.getByLabelText("Timeline canvas — ruler, tracks, clips, playhead. Drag the ruler to scrub; drag clips to move them; drag clip edges to trim.")).toBeInTheDocument();
+    expect(screen.getByLabelText("Timeline canvas — ruler, tracks, clips, playhead. Drag the ruler or the playhead to scrub; drag clips to move them; drag clip edges to trim; with the Razor tool, hover shows the exact cut frame and click cuts there.")).toBeInTheDocument();
     expect(screen.getByLabelText("Maximize timeline")).toBeInTheDocument();
     expect(screen.queryByText("Move / trim / split / delete are undoable (Ctrl+Z)")).not.toBeInTheDocument();
     expect(screen.getByText("1920×1080 · 30 fps")).toBeInTheDocument();
