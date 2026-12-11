@@ -35,6 +35,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
+  MIN_CLIP_DURATION_US,
   RULER_HEIGHT_PX,
   clipEndUs,
   generatePeaks,
@@ -50,6 +51,8 @@ import {
   formatTimecode,
   pxPerUs,
   pxToUs,
+  snapToFrameUs,
+  usToFrames,
 } from "../timeline/time";
 import { getPeaks, getThumbnails } from "../media/indexer";
 import { THUMB_INTERVAL_US } from "../media/thumbnails";
@@ -116,6 +119,20 @@ declare global {
   interface Window {
     __k3ycutLastDrawnClips?: number;
     __k3ycutFps?: number;
+    /** Fix round 10: playhead/razor state for Playwright checks. */
+    __k3ycutPlayheadUs?: number;
+    __k3ycutRazorPreview?: {
+      clipId: string;
+      atUs: number;
+      frame: number;
+      x: number;
+    } | null;
+    __k3ycutTimelineClips?: Array<{
+      id: string;
+      trackId: string;
+      startUs: number;
+      durationUs: number;
+    }>;
   }
 }
 
@@ -171,12 +188,17 @@ function rgb(channels: string, alpha?: number): string {
 
 const HANDLE_PX = 7;
 const SNAP_PX = 8;
+/** Fix round 10: playhead head half-width (18 px wide head) and the
+ * grab band around the playhead line (24 px wide, ruler + lanes). */
+const PLAYHEAD_HEAD_HALF_PX = 9;
+const PLAYHEAD_GRAB_PX = 12;
 /** Keyframe diamond half-size in CSS pixels (hit radius a little larger). */
 const KEYFRAME_PX = 5;
 const KEYFRAME_HIT_PX = 8;
 
 type DragMode =
-  | { kind: "scrub" }
+  | { kind: "scrub"; grabOffsetUs: number }
+  | { kind: "razorTouch"; clipId: string }
   | { kind: "move"; clipId: string; startX: number; origStartUs: number }
   | { kind: "trim"; clipId: string; edge: "left" | "right"; startX: number; orig: TimelineClip }
   | { kind: "pan"; startX: number; startY: number; origScrollUs: number; origScrollY: number }
@@ -255,7 +277,23 @@ export default function TimelineCanvas(props: TimelineCanvasProps) {
     handle: null,
   });
   const dragRef = useRef<DragMode | null>(null);
-  const [dragging, setDragging] = useState(false);
+  const [dragKind, setDragKind] = useState<DragMode["kind"] | null>(null);
+  const dragging = dragKind !== null;
+  const scrubbing = dragKind === "scrub";
+  /** Fix round 10: pointer is over the ruler / playhead grab band
+   * (drives the ew-resize cursor + head highlight). */
+  const [hoverZone, setHoverZone] = useState<"ruler" | "playhead" | null>(null);
+  /** Fix round 10: razor hover preview — the exact frame a click
+   * (or touch release) would cut at. Null = no preview line. */
+  const [razorPreview, setRazorPreview] = useState<{
+    clipId: string;
+    atUs: number;
+  } | null>(null);
+  const razorPreviewRef = useRef<typeof razorPreview>(null);
+  const setRazorPreviewState = useCallback((next: typeof razorPreview) => {
+    razorPreviewRef.current = next;
+    setRazorPreview(next);
+  }, []);
   /** Live drag preview (null = draw `props.clips` directly). */
   const [previewClips, setPreviewClips] = useState<TimelineClip[] | null>(null);
   const previewRef = useRef<TimelineClip[] | null>(null);
@@ -586,27 +624,101 @@ export default function TimelineCanvas(props: TimelineCanvasProps) {
       ctx.setLineDash([]);
     }
 
-    // Playhead: 1 px accent line + triangle cap.
-    const px = Math.round((p.playheadUs - viewStartUs) * pxPerMicro);
-    if (px >= -1 && px <= size.width + 1) {
-      ctx.fillStyle = rgb(theme.accent);
+    // Fix round 10: debug/verification state (same pattern as
+    // __k3ycutLastDrawnClips above).
+    window.__k3ycutPlayheadUs = p.playheadUs;
+    window.__k3ycutTimelineClips = drawClips.map((c) => ({
+      id: c.id,
+      trackId: c.trackId,
+      startUs: c.startUs,
+      durationUs: c.durationUs,
+    }));
+
+    /** Small timecode pill beside a vertical line (scrub readout /
+     * razor preview label); flips to the left near the right edge. */
+    const drawTimePill = (lineX: number, atUs: number, fill: string, ink: string) => {
+      const label = `${formatTimecode(atUs)} · f${usToFrames(atUs)}`;
+      ctx.font = "11px 'JetBrains Mono', ui-monospace, monospace";
+      const w = Math.ceil(ctx.measureText(label).width) + 12;
+      const h = 18;
+      const x =
+        lineX + 8 + w <= size.width ? lineX + 8 : Math.max(2, lineX - 8 - w);
+      const y = RULER_HEIGHT_PX + 4;
+      ctx.fillStyle = fill;
       ctx.beginPath();
-      ctx.moveTo(px - 5, 0);
-      ctx.lineTo(px + 5, 0);
-      ctx.lineTo(px, 8);
+      ctx.roundRect(x, y, w, h, 4);
+      ctx.fill();
+      ctx.fillStyle = ink;
+      ctx.textBaseline = "middle";
+      ctx.fillText(label, x + 6, y + h / 2 + 0.5);
+      ctx.textBaseline = "alphabetic";
+    };
+
+    // Fix round 10: razor hover preview line — full lane height, in
+    // the warning colour so it never reads as the playhead, with the
+    // exact cut frame labelled at the top.
+    const preview = razorPreviewRef.current;
+    if (preview !== null) {
+      const rx = Math.round((preview.atUs - viewStartUs) * pxPerMicro);
+      window.__k3ycutRazorPreview = {
+        clipId: preview.clipId,
+        atUs: preview.atUs,
+        frame: usToFrames(preview.atUs),
+        x: rx,
+      };
+      if (rx >= -1 && rx <= size.width + 1) {
+        ctx.fillStyle = rgb(theme.warning);
+        ctx.fillRect(rx - 1, RULER_HEIGHT_PX, 2, size.height - RULER_HEIGHT_PX);
+        // Scissors notch in the ruler.
+        ctx.beginPath();
+        ctx.moveTo(rx - 6, RULER_HEIGHT_PX);
+        ctx.lineTo(rx + 6, RULER_HEIGHT_PX);
+        ctx.lineTo(rx, RULER_HEIGHT_PX - 9);
+        ctx.closePath();
+        ctx.fill();
+        drawTimePill(rx, preview.atUs, rgb(theme.warning), "#17191D");
+      }
+    } else {
+      window.__k3ycutRazorPreview = null;
+    }
+
+    // Playhead (fix round 10): 2 px accent line + a big grab head
+    // filling the ruler (18 px wide, full 24 px ruler height),
+    // highlighted on hover/scrub, with a timecode readout pill
+    // while scrubbing.
+    const px = Math.round((p.playheadUs - viewStartUs) * pxPerMicro);
+    if (px >= -PLAYHEAD_HEAD_HALF_PX && px <= size.width + PLAYHEAD_HEAD_HALF_PX) {
+      const hot = scrubbing || hoverZone !== null;
+      ctx.fillStyle = rgb(theme.accent);
+      ctx.fillRect(px - 1, 0, 2, size.height);
+      const half = hot ? PLAYHEAD_HEAD_HALF_PX + 2 : PLAYHEAD_HEAD_HALF_PX;
+      ctx.beginPath();
+      ctx.moveTo(px - half, 1);
+      ctx.lineTo(px + half, 1);
+      ctx.lineTo(px + half, 11);
+      ctx.lineTo(px, RULER_HEIGHT_PX - 1);
+      ctx.lineTo(px - half, 11);
       ctx.closePath();
       ctx.fill();
-      ctx.fillRect(px, 0, 1, size.height);
+      if (hot) {
+        ctx.strokeStyle = "#FFFFFF";
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+        ctx.lineWidth = 1;
+      }
+      if (scrubbing) {
+        drawTimePill(px, p.playheadUs, rgb(theme.accent), "#FFFFFF");
+      }
     }
     // `mediaVersion` is intentionally not a dependency of this
     // callback: the draw reads the media cache through module
     // getters, and the redraw effect below re-runs it on every bump.
-  }, [size, hover, peaksFor, selectedKeyframe]);
+  }, [size, hover, peaksFor, selectedKeyframe, scrubbing, hoverZone]);
 
   // Redraw whenever anything the draw reads changes.
   useEffect(() => {
     draw();
-  }, [draw, clips, playheadUs, selectedClipId, markers, beatMarkers, zoomPct, scrollUs, scrollY, hiddenTrackIds, playing, previewClips, mediaVersion, inUs, outUs, selectedKeyframe, kfPreview]);
+  }, [draw, clips, playheadUs, selectedClipId, markers, beatMarkers, zoomPct, scrollUs, scrollY, hiddenTrackIds, playing, previewClips, mediaVersion, inUs, outUs, selectedKeyframe, kfPreview, razorPreview]);
 
   // FPS measurement: rAF loop only while playing or dragging.
   const fpsFramesRef = useRef<number[]>([]);
@@ -662,6 +774,87 @@ export default function TimelineCanvas(props: TimelineCanvasProps) {
     return { zone: "lane" as const, track: row.track, timeUs };
   };
 
+  /** Playhead x in canvas CSS pixels. */
+  const playheadXPx = (): number => {
+    const p = latestRef.current;
+    return (p.playheadUs - p.scrollUs) * pxPerUs(p.zoomPct);
+  };
+
+  /** Snap candidates shared by scrub + razor: 0, markers, beat
+   * markers, in/out, and clip edges (all tracks for scrub; the
+   * razor passes its own narrower set). */
+  const snapCandidates = (): number[] => {
+    const p = latestRef.current;
+    const edges: number[] = [];
+    for (const clip of p.clips) edges.push(clip.startUs, clipEndUs(clip));
+    return [
+      0,
+      ...p.markers,
+      ...(p.beatMarkers ?? []),
+      ...(p.inUs !== null && p.inUs !== undefined ? [p.inUs] : []),
+      ...(p.outUs !== null && p.outUs !== undefined ? [p.outUs] : []),
+      ...edges,
+    ];
+  };
+
+  /**
+   * Fix round 10: the playhead time for a scrub pointer at canvas x.
+   * `grabOffsetUs` keeps the head from jumping when it is grabbed
+   * off-centre. With Snap on, clip edges/markers win within
+   * SNAP_PX; otherwise the playhead lands on an exact frame.
+   */
+  const scrubTimeAt = (x: number, grabOffsetUs: number): number => {
+    const p = latestRef.current;
+    const raw = p.scrollUs + pxToUs(Math.round(x), p.zoomPct) - grabOffsetUs;
+    if (p.snap) {
+      const snapped = snapTimeUs(raw, snapCandidates(), pxToUs(SNAP_PX, p.zoomPct));
+      if (snapped !== raw) return Math.max(0, snapped);
+    }
+    return snapToFrameUs(Math.max(0, raw));
+  };
+
+  /**
+   * Fix round 10: the exact cut time for the razor at canvas x on
+   * one clip — frame-snapped, edge/playhead-snapped when Snap is
+   * on, clamped so both halves keep at least one frame. Null when
+   * the clip is too short to cut at all. The hover preview and the
+   * click both call this, so the cut lands where the line was.
+   */
+  const razorAtForClip = (clip: TimelineClip, x: number): number | null => {
+    const p = latestRef.current;
+    if (clip.durationUs < MIN_CLIP_DURATION_US * 2) return null;
+    const raw = p.scrollUs + pxToUs(Math.round(x), p.zoomPct);
+    let atUs: number;
+    if (p.snap) {
+      const candidates = [
+        p.playheadUs,
+        ...p.markers,
+        ...(p.beatMarkers ?? []),
+        ...trackEdgeTimesUs(p.clips, clip.trackId, clip.id),
+      ];
+      const snapped = snapTimeUs(raw, candidates, pxToUs(SNAP_PX, p.zoomPct));
+      atUs = snapped !== raw ? snapped : snapToFrameUs(raw);
+    } else {
+      atUs = snapToFrameUs(raw);
+    }
+    return Math.min(
+      clipEndUs(clip) - MIN_CLIP_DURATION_US,
+      Math.max(clip.startUs + MIN_CLIP_DURATION_US, atUs),
+    );
+  };
+
+  /** Razor preview under a point, or null (not over a cuttable clip). */
+  const razorAtPoint = (
+    x: number,
+    y: number,
+  ): { clipId: string; atUs: number } | null => {
+    const hit = hitTest(x, y);
+    if (hit.zone !== "clip") return null;
+    if (latestRef.current.lockedTrackIds.has(hit.clip.trackId)) return null;
+    const atUs = razorAtForClip(hit.clip, x);
+    return atUs === null ? null : { clipId: hit.clip.id, atUs };
+  };
+
   const onPointerDown = (event: React.PointerEvent<HTMLCanvasElement>) => {
     const { x, y } = canvasPoint(event);
     const p = latestRef.current;
@@ -703,20 +896,51 @@ export default function TimelineCanvas(props: TimelineCanvasProps) {
       return;
     }
     if (hit.zone === "ruler") {
-      const timeUs = Math.max(0, p.scrollUs + pxToUs(Math.round(x), p.zoomPct));
-      onPlayheadChange(timeUs);
+      // Fix round 10: grabbing the head itself keeps the grab
+      // offset (no jump); clicking elsewhere on the ruler jumps
+      // there. Either way the whole ruler strip scrubs.
+      const pointerUs = p.scrollUs + pxToUs(Math.round(x), p.zoomPct);
+      const nearHead = Math.abs(x - playheadXPx()) <= PLAYHEAD_GRAB_PX;
+      const grabOffsetUs = nearHead ? pointerUs - p.playheadUs : 0;
+      onPlayheadChange(scrubTimeAt(x, grabOffsetUs));
       onSelect(null);
-      beginDrag({ kind: "scrub" });
+      beginDrag({ kind: "scrub", grabOffsetUs });
+      return;
+    }
+    // Fix round 10: razor — mouse/pen cuts on click at the preview
+    // frame; touch shows the preview under the finger and cuts on
+    // release (there is no hover on touch). touch-action is none
+    // on the canvas, so the drag cannot scroll the page instead;
+    // timeline scrolling stays on the scrollbar thumb / Hand tool.
+    if (p.tool === "razor" && hit.zone === "clip") {
+      onSelect(hit.clip.id);
+      if (lockedTrackIds.has(hit.clip.trackId)) return;
+      if (event.pointerType === "touch") {
+        setRazorPreviewState(razorAtPoint(x, y));
+        beginDrag({ kind: "razorTouch", clipId: hit.clip.id });
+        return;
+      }
+      const atUs = razorAtForClip(hit.clip, x);
+      if (atUs !== null) onSplitCommit(hit.clip.id, atUs);
+      setRazorPreviewState(razorAtPoint(x, y));
+      return;
+    }
+    // Fix round 10: grabbing the playhead line in the lanes (24 px
+    // band) scrubs too — trim handles and keyframe diamonds still
+    // win (checked above / via `handle`), so clip editing near the
+    // playhead keeps working.
+    if (
+      p.tool === "select" &&
+      Math.abs(x - playheadXPx()) <= PLAYHEAD_GRAB_PX &&
+      !(hit.zone === "clip" && hit.handle !== null)
+    ) {
+      const pointerUs = p.scrollUs + pxToUs(Math.round(x), p.zoomPct);
+      beginDrag({ kind: "scrub", grabOffsetUs: pointerUs - p.playheadUs });
       return;
     }
     if (hit.zone === "clip") {
       const { clip, handle } = hit;
       onSelect(clip.id);
-      // Razor tool: click splits the clip at the clicked time.
-      if (p.tool === "razor" && !lockedTrackIds.has(clip.trackId)) {
-        onSplitCommit(clip.id, hit.timeUs);
-        return;
-      }
       // Locked tracks: select only, no move/trim.
       if (lockedTrackIds.has(clip.trackId)) return;
       if (handle !== null) {
@@ -770,6 +994,25 @@ export default function TimelineCanvas(props: TimelineCanvasProps) {
       } else if (hover.clipId !== null) {
         setHover({ clipId: null, handle: null });
       }
+      // Fix round 10: ruler / playhead-band hover (cursor + head
+      // highlight) and the razor preview line tracking the pointer.
+      const zone =
+        hit.zone === "ruler"
+          ? "ruler"
+          : Math.abs(x - playheadXPx()) <= PLAYHEAD_GRAB_PX
+            ? "playhead"
+            : null;
+      if (zone !== hoverZone) setHoverZone(zone);
+      if (p.tool === "razor" && event.pointerType !== "touch") {
+        const next = razorAtPoint(x, y);
+        const current = razorPreviewRef.current;
+        if (
+          next?.clipId !== current?.clipId ||
+          next?.atUs !== current?.atUs
+        ) {
+          setRazorPreviewState(next);
+        }
+      }
       return;
     }
     if (drag.kind === "keyframe") {
@@ -791,8 +1034,17 @@ export default function TimelineCanvas(props: TimelineCanvasProps) {
       return;
     }
     if (drag.kind === "scrub") {
-      const timeUs = Math.max(0, p.scrollUs + pxToUs(Math.round(x), p.zoomPct));
-      onPlayheadChange(timeUs);
+      onPlayheadChange(scrubTimeAt(x, drag.grabOffsetUs));
+      return;
+    }
+    if (drag.kind === "razorTouch") {
+      // Track by x against the grabbed clip, so a finger drifting
+      // off the lane vertically does not lose the preview.
+      const clip = p.clips.find((c) => c.id === drag.clipId);
+      const atUs = clip === undefined ? null : razorAtForClip(clip, x);
+      setRazorPreviewState(
+        atUs === null ? null : { clipId: drag.clipId, atUs },
+      );
       return;
     }
     if (drag.kind === "pan") {
@@ -868,11 +1120,20 @@ export default function TimelineCanvas(props: TimelineCanvasProps) {
   };
 
   /** Commit the finished drag as a single undoable command. */
-  const endDrag = () => {
+  const endDrag = (commitRazor = true) => {
     const drag = dragRef.current;
     dragRef.current = null;
-    setDragging(false);
+    setDragKind(null);
     if (drag === undefined || drag === null) return;
+    if (drag.kind === "razorTouch") {
+      // Touch razor: cut on release at the preview frame.
+      const preview = razorPreviewRef.current;
+      setRazorPreviewState(null);
+      if (commitRazor && preview !== null) {
+        latestRef.current.onSplitCommit(preview.clipId, preview.atUs);
+      }
+      return;
+    }
     if (drag.kind === "keyframe") {
       const preview = kfPreviewRef.current;
       setKfPreviewState(null);
@@ -914,8 +1175,14 @@ export default function TimelineCanvas(props: TimelineCanvasProps) {
 
   const beginDrag = (mode: DragMode) => {
     dragRef.current = mode;
-    setDragging(true);
+    setDragKind(mode.kind);
   };
+
+  // Fix round 10: switching away from the Razor tool clears its
+  // preview line immediately.
+  useEffect(() => {
+    if (tool !== "razor") setRazorPreviewState(null);
+  }, [tool, setRazorPreviewState]);
 
   // Wheel: vertical scroll / horizontal scroll / Ctrl+Wheel zoom.
   // Attached non-passively so zoom can preventDefault (page scroll).
@@ -955,11 +1222,17 @@ export default function TimelineCanvas(props: TimelineCanvasProps) {
       ? "grab"
       : tool === "zoom"
         ? "zoom-in"
-        : hover.handle !== null
-          ? "ew-resize"
-          : hover.clipId !== null
-            ? "move"
-            : "default";
+        : scrubbing
+          ? "grabbing"
+          : tool === "razor"
+            ? "crosshair"
+            : hoverZone !== null
+              ? "ew-resize"
+              : hover.handle !== null
+                ? "ew-resize"
+                : hover.clipId !== null
+                  ? "move"
+                  : "default";
 
   // ---- Step 7: drop a Project panel asset onto the timeline -----------
   const [dragOverAsset, setDragOverAsset] = useState(false);
@@ -1009,13 +1282,31 @@ export default function TimelineCanvas(props: TimelineCanvasProps) {
         ref={canvasRef}
         data-testid="timeline-canvas"
         role="application"
-        aria-label="Timeline canvas — ruler, tracks, clips, playhead. Drag the ruler to scrub; drag clips to move them; drag clip edges to trim."
+        aria-label="Timeline canvas — ruler, tracks, clips, playhead. Drag the ruler or the playhead to scrub; drag clips to move them; drag clip edges to trim; with the Razor tool, hover shows the exact cut frame and click cuts there."
         tabIndex={0}
-        style={{ width: size.width, height: size.height, cursor }}
+        style={{ width: size.width, height: size.height, cursor, touchAction: "none" }}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
-        onPointerUp={endDrag}
-        onPointerCancel={endDrag}
+        onPointerUp={(event) => {
+          // Touch razor: the release point is the cut point, even
+          // if no pointermove fired at exactly that spot.
+          const drag = dragRef.current;
+          if (drag?.kind === "razorTouch") {
+            const { x } = canvasPoint(event);
+            const clip = latestRef.current.clips.find(
+              (c) => c.id === drag.clipId,
+            );
+            const atUs = clip === undefined ? null : razorAtForClip(clip, x);
+            setRazorPreviewState(
+              atUs === null ? null : { clipId: drag.clipId, atUs },
+            );
+          }
+          endDrag();
+        }}
+        onPointerCancel={() => endDrag(false)}
+        onKeyDown={(event) => {
+          if (event.key === "Escape") setRazorPreviewState(null);
+        }}
         onContextMenu={(event) => {
           // Audit fix: right-click a clip opens the clip context
           // menu (Delete / Ripple Delete / Duplicate / Split).
@@ -1027,7 +1318,11 @@ export default function TimelineCanvas(props: TimelineCanvasProps) {
           onContextMenu({ clientX: event.clientX, clientY: event.clientY, clipId: hit.clip.id });
         }}
         onPointerLeave={() => {
-          if (dragRef.current === null) setHover({ clipId: null, handle: null });
+          if (dragRef.current === null) {
+            setHover({ clipId: null, handle: null });
+            setHoverZone(null);
+            setRazorPreviewState(null);
+          }
         }}
       />
     </div>
