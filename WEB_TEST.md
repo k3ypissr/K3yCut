@@ -1492,6 +1492,73 @@ Screenshots: `docs/screenshots/fix8-menubar-mobile-360x800.png`
 `docs/screenshots/fix8-header-mobile-360x800.png` (export panel
 open at 360px, title bar scrolled to the Effects tab).
 
+## 24. Fix round 9 manual checklist (2026-12-11) — built-in LUT library
+
+The Filters/LUTs tab now ships ten ready-made looks, so a user
+does not need to find a `.cube` file before grading a clip:
+Cinematic Teal & Orange, Vintage Film, Warm Sunset, Cool Blue,
+Black & White, Matte Fade, Vivid Pop, Soft Pastel, Night Neon
+and Golden Hour. Each row shows the name, `17³` size and a
+one-line description; clicking applies it to the selected clip,
+clicking the active look removes it, and Ctrl+Z restores it.
+
+### 24.1 Generation and bundle shape
+
+- `scripts/generate-default-luts.mjs` generates the ten files in
+  `src/creative/luts/` from original deterministic color
+  transforms written for K3yCut. No LUT pack was downloaded or
+  copied. Re-running the script reproduces the same files.
+- Size is 17³ (4,913 entries) per look. The ten cube files total
+  1,328,729 bytes. Vite emits each as its own lazy chunk
+  (~132.9 KB raw, ~9–54 KB gzip depending on the look), loaded
+  only when that look is clicked; the main JS bundle grows only
+  by the small library metadata/loaders (647.03 KB → 654.16 KB
+  in the round-9 build). User-imported `.cube` files up to 33³
+  still work exactly as before.
+- Applying a built-in stores `builtInLutId`, name, size and the
+  full cube text in the effect params — the same storage path as
+  an imported LUT — so preview, export, the Inspector LUT
+  strength slider and `.k3y` save/open need no special case.
+  Replacing one LUT with another built-in preserves the current
+  strength. Custom LUTs already in the project still list under
+  “LUTs in this project”; built-ins are not duplicated there.
+- Strength 0% now skips the LUT path entirely in the compositor
+  instead of routing through the processed-canvas resample, so
+  0% is pixel-identical to having no LUT.
+
+### 24.2 Manual check
+
+1. Select a clip, open **Filters/LUTs**, and confirm the ten
+   built-in looks are listed under the Import button.
+2. Click **Cinematic Teal & Orange**. The row reads “Applied”
+   and the preview grade changes immediately.
+3. Open the Inspector **Color** section and move **LUT
+   strength** to 0%, then 50%. 0% matches the ungraded frame;
+   50% sits between plain and full strength.
+4. Press Ctrl+S, reload, and open the saved `.k3y`. The same
+   look is still Applied at 50% and renders the same frame.
+5. Click the active look again to remove it, then Ctrl+Z to
+   bring it back. Importing a custom `.cube` still applies it
+   and lists it under “LUTs in this project”.
+
+Verified by `scripts/verify-fix9.mjs` (**19/19 checks**, zero
+console/page errors) plus 4 new unit tests in
+`src/creative/defaultLuts.test.ts` (all ten cubes parse with the
+app parser, are distinct non-identity transforms, Black & White
+maps to equal RGB, and a built-in survives a byte-identical
+`.k3y` serialize/parse round-trip) and a new App test (apply,
+strength, toggle off, undo). Pixel proof on Interview A at 5 s:
+Cinematic Teal & Orange at 100% vs plain **MAD 16.12**; strength
+0% vs plain **MAD 0.000**; 50% vs plain **MAD 10.17** and vs
+100% **MAD 6.28**; after save → reload → open, the 50% frame
+matches with **MAD 0.000** and the slider still reads 50%;
+removing the look restores the plain frame at **MAD 0.000**.
+
+Screenshots: `docs/screenshots/fix9-default-luts-1280x800.png`
+(Filters/LUTs tab listing the built-in library),
+`docs/screenshots/fix9-lut-applied-1280x800.png`
+(Cinematic Teal & Orange applied to Interview A).
+
 ## What to paste back
 
 If anything fails, paste:

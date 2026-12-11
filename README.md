@@ -25,7 +25,13 @@ no telemetry, no paywalls, no install.
 
 **Effects, animations & filters — all customizable**
 - 12 effect presets: Vivid, Faded, Black & White, Noir, Sepia, Vintage, Warm,
-  Cool, High Contrast, Soft Focus, Matte, Vignette — plus `.cube` LUT import
+  Cool, High Contrast, Soft Focus, Matte, Vignette
+- 10 built-in LUTs in the Filters/LUTs tab — Cinematic Teal & Orange, Vintage
+  Film, Warm Sunset, Cool Blue, Black & White, Matte Fade, Vivid Pop, Soft
+  Pastel, Night Neon and Golden Hour — ready to apply with no file to find
+  first. They are original 17³ `.cube` looks generated for K3yCut, load only
+  when clicked, and work with the LUT strength slider; importing your own
+  `.cube` file still works exactly as before
 - 16 CapCut-style clip animations: Fade In/Out, Slide In (all four directions),
   Zoom In/Out, Pop, Bounce, Spin In, Pulse, Float, Shake, Fly + Zoom, Spin + Fade
 - 11 Trending / Reels-style presets: Beat Zoom, Zoom Punch, Flash Pop,
