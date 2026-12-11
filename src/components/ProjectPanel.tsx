@@ -60,6 +60,8 @@ import {
 } from "../creative/effects";
 import type { EffectPreset } from "../creative/effects";
 import { LutParseError, parseCube } from "../creative/lut";
+import { DEFAULT_LUTS } from "../creative/defaultLuts";
+import type { DefaultLut } from "../creative/defaultLuts";
 import { TEXT_ANIMATION_PRESETS } from "../creative/textPresets";
 import {
   ANIMATION_PRESETS,
@@ -125,7 +127,7 @@ const TAB_DESCRIPTIONS: Record<ProjectTab, string> = {
   Transitions:
     "A transition blends the end of one clip into the start of the next clip on the same track.",
   "Filters/LUTs":
-    "Import .cube LUTs and apply them to the selected clip. LUTs are stored in the project file; 3D LUTs up to 33³ supported.",
+    "Apply a built-in LUT or import your own .cube file. LUTs are stored in the project file; 3D LUTs up to 33³ supported.",
 };
 /** Hover-wheel handler for the Project tab row (fix round 2): a
  * vertical wheel delta scrolls the row horizontally. Native
@@ -906,12 +908,13 @@ function TransitionsTab() {
   );
 }
 
-/** Filters/LUTs tab: import .cube files, apply project LUTs. */
+/** Filters/LUTs tab: built-in looks plus imported .cube files. */
 function FiltersTab() {
   const project = useProjectStore((s) => s.project);
   const selectedClip = useSelectedClipForPanel();
   const [lutError, setLutError] = useState<string | null>(null);
   const [lutInfo, setLutInfo] = useState<string | null>(null);
+  const [loadingLutId, setLoadingLutId] = useState<string | null>(null);
   const lutInputRef = useRef<HTMLInputElement>(null);
 
   const projectLuts = useMemo(() => {
@@ -925,6 +928,9 @@ function FiltersTab() {
       for (const clip of track.clips) {
         for (const effect of clip.effects) {
           if (effect.shaderId !== LUT_SHADER_ID) continue;
+          // Built-ins already have their own library list below;
+          // this section is for custom LUTs brought into the project.
+          if (typeof effect.params.builtInLutId === "string") continue;
           const cubeText = effect.params.cubeText;
           if (typeof cubeText !== "string") continue;
           luts.push({
@@ -943,11 +949,32 @@ function FiltersTab() {
     return luts;
   }, [project]);
 
-  const applyLutToSelected = (name: string, size: number, cubeText: string) => {
+  const selectedLutEffect =
+    selectedClip === null ? null : lutEffectOf(selectedClip);
+  const activeBuiltInLutId =
+    typeof selectedLutEffect?.params.builtInLutId === "string"
+      ? selectedLutEffect.params.builtInLutId
+      : null;
+
+  const applyLutToSelected = (
+    name: string,
+    size: number,
+    cubeText: string,
+    builtInLutId?: string,
+  ) => {
     if (selectedClip === null) return;
     const store = useProjectStore.getState();
-    const params = { lutName: name, lutSize: size, cubeText };
     const existing = lutEffectOf(selectedClip);
+    const intensity = existing?.params.intensity;
+    const params = {
+      lutName: name,
+      lutSize: size,
+      cubeText,
+      ...(builtInLutId === undefined ? {} : { builtInLutId }),
+      ...(builtInLutId !== undefined && typeof intensity === "number"
+        ? { intensity }
+        : {}),
+    };
     if (existing === null) {
       store.dispatch(
         addEffectCommand(selectedClip.id, {
@@ -958,6 +985,64 @@ function FiltersTab() {
       );
     } else {
       store.dispatch(updateEffectCommand(selectedClip.id, existing.id, params));
+    }
+  };
+
+  const toggleBuiltInLut = async (lut: DefaultLut) => {
+    if (selectedClip === null || loadingLutId !== null) return;
+    const store = useProjectStore.getState();
+    const existing = lutEffectOf(selectedClip);
+    if (existing !== null && activeBuiltInLutId === lut.id) {
+      store.dispatch(removeEffectCommand(selectedClip.id, existing.id));
+      setLutError(null);
+      setLutInfo(`“${lut.name}” removed from “${selectedClip.name}”.`);
+      return;
+    }
+
+    const clipId = selectedClip.id;
+    const clipName = selectedClip.name;
+    setLoadingLutId(lut.id);
+    setLutError(null);
+    setLutInfo(null);
+    try {
+      const cubeText = await lut.loadCubeText();
+      // Parse before dispatching: a broken bundled file should be
+      // reported here, never stored as a silently-skipped effect.
+      const parsed = parseCube(cubeText);
+      const currentClip = findClipLocation(
+        useProjectStore.getState().project,
+        clipId,
+      )?.clip;
+      if (currentClip === undefined) return;
+      const currentEffect = lutEffectOf(currentClip);
+      const intensity = currentEffect?.params.intensity;
+      const params = {
+        lutName: lut.name,
+        lutSize: parsed.size,
+        cubeText,
+        builtInLutId: lut.id,
+        ...(typeof intensity === "number" ? { intensity } : {}),
+      };
+      if (currentEffect === null) {
+        store.dispatch(
+          addEffectCommand(clipId, {
+            id: newId("fx-lut"),
+            shaderId: LUT_SHADER_ID,
+            params,
+          }),
+        );
+      } else {
+        store.dispatch(updateEffectCommand(clipId, currentEffect.id, params));
+      }
+      setLutInfo(`“${lut.name}” · ${parsed.size}³ applied to “${clipName}”.`);
+    } catch (error) {
+      setLutError(
+        error instanceof LutParseError
+          ? error.message
+          : `Could not load the built-in “${lut.name}” LUT`,
+      );
+    } finally {
+      setLoadingLutId(null);
     }
   };
 
@@ -1022,9 +1107,60 @@ function FiltersTab() {
       )}
       {selectedClip === null && (
         <p className="px-1 py-2 text-xs leading-relaxed text-ink-disabled">
-          Select a clip on the timeline to import or apply a LUT.
+          Select a clip on the timeline to apply a built-in or imported LUT.
         </p>
       )}
+
+      <p className="px-1 pb-1 pt-3 text-xs font-medium text-ink-secondary">
+        Built-in LUTs
+      </p>
+      <ul className="space-y-1" aria-label="Built-in LUTs">
+        {DEFAULT_LUTS.map((lut) => {
+          const active = activeBuiltInLutId === lut.id;
+          const loading = loadingLutId === lut.id;
+          return (
+            <li key={lut.id}>
+              <button
+                type="button"
+                data-testid={`default-lut-${lut.id}`}
+                disabled={selectedClip === null || loadingLutId !== null}
+                aria-pressed={active}
+                aria-busy={loading}
+                onClick={() => void toggleBuiltInLut(lut)}
+                title={
+                  selectedClip === null
+                    ? "Select a clip on the timeline first"
+                    : active
+                      ? `Remove “${lut.name}” from “${selectedClip.name}” — ${lut.description}`
+                      : `Apply “${lut.name}” to “${selectedClip.name}” — ${lut.description}`
+                }
+                className={`flex w-full items-center justify-between gap-2 rounded-control border px-2 py-1.5 text-left transition-colors duration-ui ease-out focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-50 ${
+                  active
+                    ? "border-accent bg-accent/15 text-ink"
+                    : "border-hairline bg-raised text-ink hover:border-accent/50"
+                }`}
+              >
+                <span className="min-w-0">
+                  <span className="block truncate text-xs font-medium">
+                    {lut.name}
+                    <span className="font-normal text-ink-secondary">
+                      {" "}
+                      · {lut.size}³
+                    </span>
+                  </span>
+                  <span className="block truncate text-[11px] text-ink-secondary">
+                    {lut.description}
+                  </span>
+                </span>
+                <span className="shrink-0 text-[11px] font-medium text-ink-secondary">
+                  {loading ? "Loading…" : active ? "Applied" : "Apply"}
+                </span>
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+
       {projectLuts.length > 0 && (
         <>
           <p className="px-1 pb-1 pt-3 text-xs font-medium text-ink-secondary">
