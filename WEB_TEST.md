@@ -1559,6 +1559,71 @@ Screenshots: `docs/screenshots/fix9-default-luts-1280x800.png`
 `docs/screenshots/fix9-lut-applied-1280x800.png`
 (Cinematic Teal & Orange applied to Interview A).
 
+## 25. Fix round 10 manual checklist (2026-12-11) — easier playhead + razor preview line
+
+The user reported the timeline pointer was hard to move and asked
+for a cut preview line. Before: the playhead was a 1 px line with
+a 10×8 px triangle, scrubbing only worked from the 24 px ruler,
+there was no readout while scrubbing and no snapping, and the
+Razor tool cut at the raw unsnapped pointer time with no hover
+feedback at all.
+
+### 25.1 Playhead control
+
+- The head is now 18 px wide and fills the ruler height; the grab
+  band is 24 px wide. Drag the head (it keeps your grab offset —
+  no jump), click/drag anywhere on the ruler to jump + scrub, or
+  grab the playhead line itself in the lanes (trim handles and
+  keyframe diamonds still win over the grab band).
+- While scrubbing, a pill beside the line shows the exact
+  timecode + frame (`00:00:06:15 · f195`). The playhead always
+  lands on an exact frame; with Snap on it also snaps to clip
+  edges, markers, beat markers and in/out within 8 px.
+- Cursor is `ew-resize` over the ruler/playhead, `grabbing` while
+  scrubbing. Touch works via pointer events (`touch-action: none`
+  on the canvas, which also stops touch drags scrolling the page).
+
+### 25.2 Razor preview line
+
+- With the Razor tool (B), hovering a clip draws a full-lane-height
+  amber preview line at the exact cut frame, labelled with
+  timecode + frame. The position frame-snaps, and with Snap on
+  also snaps to the playhead, markers and neighbouring clip
+  edges; it clamps so both halves keep at least one frame.
+- Click cuts exactly where the line was (preview and click share
+  one computation). No line when not over a cuttable clip;
+  Escape, pointer-leave and switching tools clear it.
+- Touch has no hover: touch-drag with the Razor tool shows the
+  preview under the finger (tracked by x against the grabbed
+  clip), release cuts at that frame, cancel cuts nothing.
+  Timeline scrolling stays on the scrollbar thumb / Hand tool.
+
+### 25.3 Manual check
+
+1. Drag the playhead head along the ruler — the readout pill
+   follows and the timecode lands on exact frames.
+2. Grab the playhead line down in the lanes and drag — it
+   scrubs; the clip under it does not move.
+3. With Snap on, scrub near a clip edge — the playhead sticks
+   to the edge.
+4. Press B, hover a clip — amber line + frame label track the
+   pointer; click and confirm the split is at the labelled frame.
+5. On a phone: Razor touch-drag positions the line, release cuts.
+
+Verified by `scripts/verify-fix10.mjs` (**17/17 checks**, zero
+console/page errors) at 400% zoom: ruler click → exactly
+5,000,000 µs; head drag → 6,500,000 µs; lane grab → 7,500,000 µs
+with the clip unmoved; snap click 5 px from the 1.2 s edge →
+1,200,000 µs; razor hover at 8.0 s → preview frame 240, hover
+2 px right → frame 241 (8,033,334 µs), click split start/end
+both exactly 8,033,334 µs; touch drag preview frame 195
+(6,500,000 µs), release split exactly there. Plus a unit test
+for `snapToFrameUs` in `src/timeline/time.test.ts`.
+
+Screenshots: `docs/screenshots/fix10-playhead-1280x800.png`
+(head + readout mid-scrub), `docs/screenshots/fix10-razor-preview-1280x800.png`
+(preview line + frame label over Interview A).
+
 ## What to paste back
 
 If anything fails, paste:

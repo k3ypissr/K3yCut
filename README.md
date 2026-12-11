@@ -18,6 +18,11 @@ no telemetry, no paywalls, no install.
   unlimited tracks — every clip you import lands on its own new track
 - Move, trim, split (Ctrl+B), delete, ripple delete, duplicate — all undoable
   (200-step history, Ctrl+Z / Ctrl+Shift+Z)
+- Easy playhead: grab the big playhead head, drag anywhere on the ruler, or
+  grab the playhead line in the lanes — it frame-snaps, edge-snaps with Snap
+  on, and shows a timecode readout while you scrub. With the Razor tool (B),
+  hovering a clip shows a preview line + exact frame label, and the click
+  cuts exactly there (on touch: drag to position, release to cut)
 - J/K/L shuttle, frame stepping, in/out points with loop, markers, snap
 - Transform gizmos right on the preview: drag to move, corner handles to scale
 - Save and open projects as `.k3y` files (Ctrl+S / Ctrl+O), with autosave and
