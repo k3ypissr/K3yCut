@@ -10,6 +10,7 @@ import {
   pxPerSecond,
   pxToUs,
   secondsToUs,
+  snapToFrameUs,
   usToFrames,
   usToPx,
 } from "./time";
@@ -62,6 +63,19 @@ describe("timeline time math (Step 3)", () => {
     expect(clampZoom(100)).toBe(100);
     expect(clampZoom(401)).toBe(400);
     expect(clampZoom(9999)).toBe(400);
+  });
+
+  it("snaps times to the nearest frame boundary (fix round 10)", () => {
+    expect(snapToFrameUs(0)).toBe(0);
+    expect(snapToFrameUs(-5)).toBe(0);
+    expect(snapToFrameUs(1_000_000)).toBe(1_000_000); // frame 30 exactly
+    expect(snapToFrameUs(1_010_000)).toBe(framesToUs(30)); // nearer frame 30
+    expect(snapToFrameUs(1_020_000)).toBe(framesToUs(31)); // nearer frame 31
+    // Every snapped value sits exactly on its frame boundary.
+    for (const us of [123_456, 5_432_100, 16_666_667]) {
+      const snapped = snapToFrameUs(us);
+      expect(snapped).toBe(framesToUs(usToFrames(snapped)));
+    }
   });
 
   it("picks ruler tick intervals that stay readable", () => {

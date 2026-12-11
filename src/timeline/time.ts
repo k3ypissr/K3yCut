@@ -45,6 +45,17 @@ export function framesToUs(frames: number): number {
   return Math.ceil((frames * US_PER_SECOND) / FPS);
 }
 
+/**
+ * Snap a time to the nearest frame boundary (fix round 10 — the
+ * playhead scrub and the razor preview/cut both land on exact
+ * frames, never between them). Ties round to the later frame,
+ * matching Math.round on the frame count.
+ */
+export function snapToFrameUs(us: number): number {
+  if (us <= 0) return 0;
+  return framesToUs(Math.round((us * FPS) / US_PER_SECOND));
+}
+
 /** Pixels per second for a zoom percentage. */
 export function pxPerSecond(zoomPct: number): number {
   return (PX_PER_SECOND_AT_100 * zoomPct) / 100;
