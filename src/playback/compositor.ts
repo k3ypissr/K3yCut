@@ -742,6 +742,10 @@ function hashText(text: string): string {
 function lutForLayer(layer: FrameLayer): ParsedLut | null {
   const effect = layer.effects.find((e) => e.shaderId === LUT_SHADER_ID);
   if (effect === undefined) return null;
+  // Strength 0% is the plain frame. Returning null here (rather
+  // than routing through lutProcessedCanvas) also avoids the
+  // processed-canvas resample, so 0% is pixel-identical to no LUT.
+  if (lutIntensityOfEffect(effect) <= 0) return null;
   const cubeText = effect.params.cubeText;
   if (typeof cubeText !== "string" || cubeText === "") return null;
   const key = hashText(cubeText);
