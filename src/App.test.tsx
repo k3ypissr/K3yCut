@@ -481,6 +481,68 @@ describe("Editor shell (Step 2)", () => {
     ).toBe(100);
   });
 
+  it("fix round 9: built-in LUTs apply, tune, toggle off, and undo", async () => {
+    render(<App />);
+
+    act(() => {
+      useProjectStore.getState().selectClip("clip-v1-1");
+    });
+    fireEvent.click(screen.getByRole("tab", { name: "Filters/LUTs tab" }));
+    expect(screen.getByText("Built-in LUTs")).toBeInTheDocument();
+    expect(screen.getAllByTestId(/^default-lut-/)).toHaveLength(10);
+    expect(screen.getByText("Cinematic Teal & Orange")).toBeInTheDocument();
+    expect(screen.getByText("Night Neon")).toBeInTheDocument();
+
+    const cinematic = screen.getByTestId("default-lut-cinematic-teal-orange");
+    expect(cinematic).toHaveAttribute("aria-pressed", "false");
+    fireEvent.click(cinematic);
+    await waitFor(() => {
+      expect(cinematic).toHaveAttribute("aria-pressed", "true");
+    });
+
+    const applied = findClipLocation(
+      useProjectStore.getState().project,
+      "clip-v1-1",
+    )?.clip.effects.find((effect) => effect.shaderId === "lut");
+    expect(applied?.params).toMatchObject({
+      lutName: "Cinematic Teal & Orange",
+      lutSize: 17,
+      builtInLutId: "cinematic-teal-orange",
+    });
+    expect(String(applied?.params.cubeText)).toContain("LUT_3D_SIZE 17");
+
+    // The existing Inspector LUT strength slider works on the
+    // built-in exactly as it does on an imported cube.
+    fireEvent.click(screen.getByRole("button", { name: "Color" }));
+    const strength = screen.getByLabelText("LUT strength") as HTMLInputElement;
+    expect(strength.value).toBe("100");
+    fireEvent.change(strength, { target: { value: "50" } });
+    expect(
+      findClipLocation(useProjectStore.getState().project, "clip-v1-1")?.clip.effects.find(
+        (effect) => effect.shaderId === "lut",
+      )?.params.intensity,
+    ).toBe(50);
+
+    // Clicking the active look removes it; undo restores it with
+    // the tuned strength intact.
+    fireEvent.click(cinematic);
+    expect(cinematic).toHaveAttribute("aria-pressed", "false");
+    expect(
+      findClipLocation(useProjectStore.getState().project, "clip-v1-1")?.clip.effects.some(
+        (effect) => effect.shaderId === "lut",
+      ),
+    ).toBe(false);
+    act(() => {
+      useProjectStore.getState().undo();
+    });
+    expect(cinematic).toHaveAttribute("aria-pressed", "true");
+    expect(
+      findClipLocation(useProjectStore.getState().project, "clip-v1-1")?.clip.effects.find(
+        (effect) => effect.shaderId === "lut",
+      )?.params.intensity,
+    ).toBe(50);
+  });
+
   it("fix round 4: no workspace explainer notes in the Inspector", () => {
     render(<App />);
 
