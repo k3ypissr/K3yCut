@@ -206,7 +206,7 @@ K3yCut would rather tell you than surprise you:
 
 ## Verification
 
-563 Vitest tests pass, including 10,000 fast-check fuzz iterations
+564 Vitest tests pass, including 10,000 fast-check fuzz iterations
 asserting every editing command's apply-then-invert returns the original
 project. Playwright scripts in `scripts/verify-*.mjs` exercise the real
 app in a browser — timeline editing, save/open, media import, playback,

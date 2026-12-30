@@ -1624,6 +1624,55 @@ Screenshots: `docs/screenshots/fix10-playhead-1280x800.png`
 (head + readout mid-scrub), `docs/screenshots/fix10-razor-preview-1280x800.png`
 (preview line + frame label over Interview A).
 
+## 26. Fix round 11 manual checklist (2026-12-30) — export renders the edited timeline
+
+User report: "it exports only the raw main file...not the edited
+video file." Reproduced with a real imported file (8 s testsrc2 +
+tone WebM — seed/mock clips hid it): razor-split to keep only the
+middle ~2–5 s, ripple-deleted head and tail, Black & White effect,
+Title text overlay trimmed to 3 s, Draft 720p export. Before the
+fix both encoder paths produced the dark "src-real.webm —
+loading…" placeholder for the whole file (frame mean luma ~21,
+colorfulness 0, no picture, no text; duration/audio were correct).
+
+Root causes, all in the export source pool (`src/export/exporter.ts`)
+plus one compositing tie:
+
+- Sources were awaited only to metadata (`readyState` 1);
+  `resolve()` needs a frame (`readyState` ≥ 2), and a detached
+  element may sit at metadata until seeked/played.
+- `seekVideo` no-opped when the target equalled `currentTime`
+  (clip at 0), so no frame data ever loaded.
+- The mid-range appearance gate required `readyState` ≥ 2 before
+  seeking/playing, so a clip starting after the range start
+  (trimmed/split edits) was never started.
+- Under encoder load the element starts ~100 ms behind the
+  wall-clock plan; the 80 ms drift-correction seek then held
+  `readyState` at 1 for seconds (software decode), placeholder
+  throughout. Export drift threshold is now 1 s, the last decoded
+  frame is drawn while a seek is in flight, appearance
+  seek+play is awaited (seeking during a pending `play()` aborts
+  it), and every needed source is primed at its first in-range
+  source time before recording.
+- Text drew under imported video: the first import lands on V3
+  (zIndex 3), tying T1 (zIndex 3). `evaluateFrame` now composites
+  Text above Video at equal zIndex (unit test in
+  `src/playback/plan.test.ts`).
+
+Verified by `scripts/verify-fix11.mjs` (13/13, zero console/page
+errors): both Auto (WebCodecs VP9+Opus) and Software
+(MediaRecorder) exports are ~3.24 s (edited range, not raw 8 s)
+with audio; frames at 0.5/1.5/2.5 s are the B&W picture
+(colorfulness 0–0.01 vs raw 137, mean luma ~126 vs placeholder
+~21); MAD vs raw source@3.5 s is 97–98, vs a B&W render of the
+same source frame 30–31 (lag + Title text). Screenshot:
+`docs/screenshots/fix11-export-edited-1280x800.png`.
+
+Manual check: import a real video, split/trim it, add an effect
+and a title, export Draft 720p — the file must show the trimmed
+section with the effect and title, on both Auto and Software
+engines. Phone H.264 branch still needs the user's device test.
+
 ## What to paste back
 
 If anything fails, paste:
