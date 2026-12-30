@@ -167,7 +167,15 @@ function layerForClip(
 export function evaluateFrame(project: Project, timeUs: number): FramePlan {
   const assets = new Map(project.assets.map((a) => [a.id, a]));
   const layers: FrameLayer[] = [];
-  const tracks = [...project.tracks].sort((a, b) => a.zIndex - b.zIndex);
+  // FIX ROUND 11 — text always composites above video at equal
+  // zIndex. The first imported clip lands on a new track V3 with
+  // zIndex 3, tying the seed text track T1 (also zIndex 3); the
+  // stable sort then drew the video over the title, so text
+  // overlays vanished from preview and export alike.
+  const kindRank = (kind: TrackKind): number => (kind === "Text" ? 1 : 0);
+  const tracks = [...project.tracks].sort(
+    (a, b) => a.zIndex - b.zIndex || kindRank(a.kind) - kindRank(b.kind),
+  );
   for (const track of tracks) {
     if (!track.visible) continue;
     if (track.kind !== "Video" && track.kind !== "Text") continue;
@@ -243,7 +251,9 @@ export function evaluateFrame(project: Project, timeUs: number): FramePlan {
   // The transition layers were appended out of order — re-sort
   // bottom-to-top so an incoming clip on a lower track never draws
   // over an outgoing clip on a higher one.
-  layers.sort((a, b) => a.zIndex - b.zIndex);
+  layers.sort(
+    (a, b) => a.zIndex - b.zIndex || kindRank(a.trackKind) - kindRank(b.trackKind),
+  );
 
   let durationUs = 0;
   for (const track of project.tracks) {

@@ -71,6 +71,45 @@ describe("evaluateFrame (seed project)", () => {
     expect(zIndexes).toEqual([...zIndexes].sort((a, b) => a - b));
   });
 
+  it("text composites above video at equal zIndex (V3 ties T1)", () => {
+    // Fix round 11: the first imported clip lands on V3 (zIndex 3),
+    // tying T1 (zIndex 3) — the title must still draw on top.
+    const tied = buildEmptyProject();
+    const t1 = tied.tracks.find((t) => t.id === "T1");
+    if (t1 === undefined) throw new Error("seed tracks missing");
+    t1.clips.push(
+      testClip({
+        id: "clip-title",
+        assetId: null,
+        timelineStartUs: 0,
+        timelineDurationUs: 3_000_000,
+        sourceInUs: 0,
+      }),
+    );
+    tied.tracks.push({
+      id: "V3",
+      kind: "Video",
+      label: "V3",
+      zIndex: t1.zIndex,
+      muted: false,
+      locked: false,
+      visible: true,
+      clips: [
+        testClip({
+          id: "clip-imported",
+          timelineStartUs: 0,
+          timelineDurationUs: 3_000_000,
+          sourceInUs: 0,
+        }),
+      ],
+    });
+    const plan = evaluateFrame(tied, 1_000_000);
+    expect(plan.layers.map((l) => l.clipId)).toEqual([
+      "clip-imported",
+      "clip-title",
+    ]);
+  });
+
   it("has no layers after the last clip ends", () => {
     const plan = evaluateFrame(project, 50_000_000);
     expect(plan.layers).toEqual([]);
