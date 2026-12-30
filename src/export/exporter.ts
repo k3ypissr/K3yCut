@@ -41,7 +41,7 @@
 
 import { drawCompositedFrame } from "../playback/compositor";
 import type { LayerSource } from "../playback/compositor";
-import { evaluateFrame } from "../playback/plan";
+import { clipSourceTimeUs, evaluateFrame } from "../playback/plan";
 import type { FrameLayer } from "../playback/plan";
 import { getImportedFile, getImportedObjectUrl } from "../media/registry";
 import type { Asset, Project } from "../project/types";
@@ -261,17 +261,32 @@ class SourcePool {
     }
     const el = this.getVideo(asset);
     if (el === null) return false;
-    if (el.readyState >= 1 && el.videoWidth > 0) return true;
+    // FIX ROUND 11 — metadata alone (readyState 1) is not enough:
+    // resolve() needs an actual frame (readyState >= 2), and a
+    // detached element with preload="auto" may sit at metadata
+    // forever until something seeks or plays it. The old code
+    // returned ready at readyState 1, seekVideo then no-opped when
+    // the target equalled currentTime (clip at 0), and the render
+    // loop's appearance gate required readyState >= 2 before it
+    // would seek/play a clip that starts mid-range — so such clips
+    // exported as the "— loading…" placeholder for the whole file
+    // (user report: export is not the edited video). Wait for real
+    // frame data here, and kick loading explicitly.
+    if (el.readyState >= 2 && el.videoWidth > 0) return true;
+    if (el.readyState === 0) el.load();
     return new Promise((resolve) => {
-      const timer = window.setTimeout(() => resolve(false), timeoutMs);
-      el.addEventListener(
-        "loadedmetadata",
-        () => {
+      const timer = window.setTimeout(
+        () => resolve(el.readyState >= 2 && el.videoWidth > 0),
+        timeoutMs,
+      );
+      const done = (): void => {
+        if (el.readyState >= 2 && el.videoWidth > 0) {
           window.clearTimeout(timer);
           resolve(true);
-        },
-        { once: true },
-      );
+        }
+      };
+      el.addEventListener("loadeddata", done);
+      el.addEventListener("canplay", done);
       el.addEventListener(
         "error",
         () => {
@@ -286,26 +301,52 @@ class SourcePool {
   /** Seek a video element to a source time; false when it did not settle in time. */
   async seekVideo(el: HTMLVideoElement, targetUs: number): Promise<boolean> {
     const targetSec = targetUs / 1_000_000;
-    if (el.readyState < 1) return false;
-    if (!el.seeking && Math.abs(el.currentTime - targetSec) < 0.004)
+    // FIX ROUND 11 — only skip the seek when a frame is actually
+    // available at the target. The old check also skipped when
+    // readyState was 1 (metadata only, currentTime already 0 for a
+    // clip at the range start), so no frame data was ever loaded
+    // and every exported frame was the loading placeholder.
+    if (
+      el.readyState >= 2 &&
+      !el.seeking &&
+      Math.abs(el.currentTime - targetSec) < 0.004
+    )
       return true;
     return new Promise((resolve) => {
-      const timer = window.setTimeout(() => resolve(false), SEEK_TIMEOUT_MS);
-      el.addEventListener(
-        "seeked",
-        () => {
+      const timer = window.setTimeout(
+        () => resolve(el.readyState >= 2 && !el.seeking),
+        SEEK_TIMEOUT_MS,
+      );
+      const done = (): void => {
+        if (el.readyState >= 2 && !el.seeking) {
           window.clearTimeout(timer);
           resolve(true);
-        },
-        { once: true },
-      );
+        }
+      };
+      el.addEventListener("seeked", done);
+      el.addEventListener("loadeddata", done);
+      el.addEventListener("canplay", done);
       try {
-        el.currentTime = targetSec;
+        // Nudge off the exact current time when no frame is loaded
+        // yet: assigning the same currentTime can be a no-op that
+        // never triggers data loading.
+        el.currentTime =
+          el.readyState < 2 && Math.abs(el.currentTime - targetSec) < 0.004
+            ? targetSec + 0.001
+            : targetSec;
       } catch {
         window.clearTimeout(timer);
         resolve(false);
       }
     });
+  }
+
+  /** Seek one asset's element to a source time (priming before record). */
+  async seekAsset(asset: Asset, targetUs: number): Promise<boolean> {
+    const el = this.getVideo(asset);
+    if (el === null) return false;
+    if (!el.paused) el.pause();
+    return this.seekVideo(el, targetUs);
   }
 
   resolve(layer: FrameLayer): LayerSource {
@@ -328,7 +369,11 @@ class SourcePool {
     const el = this.getVideo(asset);
     if (el === null)
       return { kind: "waiting", label: `${asset.sourcePath} — offline` };
-    if (el.readyState >= 2 && el.videoWidth > 0) {
+    if (el.videoWidth > 0 && (el.readyState >= 2 || el.seeking)) {
+      // FIX ROUND 11 — while a drift-correction seek is in flight
+      // readyState drops to 1, but the element still holds its last
+      // decoded frame; drawing it (a few frames stale) beats the
+      // "— loading…" placeholder covering the edited picture.
       return {
         kind: "image",
         source: el,
@@ -407,7 +452,17 @@ class SourcePool {
     if (el === undefined || el.readyState < 2 || el.seeking) return false;
     const driftMs =
       Math.abs(el.currentTime * 1_000_000 - layer.sourceTimeUs) / 1000;
-    if (driftMs <= 80) return false;
+    // FIX ROUND 11 — export-only threshold is 1 s, not the preview's
+    // 80 ms. Under encoder load the element starts a clip ~100 ms
+    // behind the wall-clock plan; an 80 ms correction seek then
+    // drops readyState to 1 for seconds (software decode), and the
+    // whole clip exported as the loading placeholder. A frame a
+    // few hundred ms early is still the edited picture; only a
+    // gross desync (paused/ended element, speed change) is worth a
+    // seek. Speed/reverse/freeze clips rely on this too: their
+    // source time intentionally diverges from 1x playback, and the
+    // 1 s correction steps them along.
+    if (driftMs <= 1000) return false;
     void this.seekVideo(el, layer.sourceTimeUs);
     return true;
   }
@@ -698,6 +753,35 @@ export class ExportJob {
           throw new ExportError(
             `Could not load "${asset.sourcePath}" for export — the file may be unreadable.`,
           );
+        }
+      }
+      // FIX ROUND 11 — prime every needed video source at the
+      // source time of its first in-range appearance, so frame data
+      // is loaded before recording starts. Without this, a clip
+      // that begins after the range start (trimmed/split edits) was
+      // never seeked or played and exported as the loading
+      // placeholder instead of the edited picture.
+      for (const assetId of needed) {
+        if (signal.aborted) throw new ExportCancelledError("Export cancelled.");
+        const asset = assets.get(assetId);
+        if (asset === undefined || asset.mediaType !== "video") continue;
+        let firstAtUs: number | null = null;
+        let firstSourceUs = 0;
+        for (const track of this.project.tracks) {
+          for (const clip of track.clips) {
+            if (clip.assetId !== assetId) continue;
+            const endUs = clip.timelineStartUs + clip.timelineDurationUs;
+            if (clip.timelineStartUs >= range.endUs || endUs <= range.startUs)
+              continue;
+            const atUs = Math.max(range.startUs, clip.timelineStartUs);
+            if (firstAtUs === null || atUs < firstAtUs) {
+              firstAtUs = atUs;
+              firstSourceUs = clipSourceTimeUs(clip, atUs);
+            }
+          }
+        }
+        if (firstAtUs !== null) {
+          await pool.seekAsset(asset, firstSourceUs);
         }
       }
 
@@ -1053,10 +1137,20 @@ export class ExportJob {
           )
             continue;
           const el = pool.videoElementFor(asset);
-          if (el !== null && el.paused && el.readyState >= 2) {
+          // FIX ROUND 11 — do not require readyState >= 2 here: an
+          // element that has only loaded metadata would never be
+          // seeked/played and would export as the loading
+          // placeholder for the whole clip. Seek (which loads frame
+          // data) whenever the element is paused, ended, or has no
+          // frame yet.
+          if (el !== null && (el.paused || el.ended)) {
             const settled = await pool.seekVideo(el, layer.sourceTimeUs);
             if (!settled) staleFrames += 1;
-            void el.play().catch(() => undefined);
+            // Await the play() promise: while it is pending the
+            // element still reads paused, and seeking again on the
+            // next tick aborts the play (AbortError) — the element
+            // then never starts and exports as the placeholder.
+            await el.play().catch(() => undefined);
           }
         }
         for (const layer of plan.layers) {
@@ -1367,10 +1461,20 @@ export class ExportJob {
           )
             continue;
           const el = pool.videoElementFor(asset);
-          if (el !== null && el.paused && el.readyState >= 2) {
+          // FIX ROUND 11 — do not require readyState >= 2 here: an
+          // element that has only loaded metadata would never be
+          // seeked/played and would export as the loading
+          // placeholder for the whole clip. Seek (which loads frame
+          // data) whenever the element is paused, ended, or has no
+          // frame yet.
+          if (el !== null && (el.paused || el.ended)) {
             const settled = await pool.seekVideo(el, layer.sourceTimeUs);
             if (!settled) staleFrames += 1;
-            void el.play().catch(() => undefined);
+            // Await the play() promise: while it is pending the
+            // element still reads paused, and seeking again on the
+            // next tick aborts the play (AbortError) — the element
+            // then never starts and exports as the placeholder.
+            await el.play().catch(() => undefined);
           }
         }
         for (const layer of plan.layers) {
